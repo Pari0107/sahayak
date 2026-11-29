@@ -235,6 +235,15 @@
     return raw.replace(/ (और|aur|and) /gi, ',').split(/[,।]/).map((s) => cleanText(s)).filter(Boolean);
   }
 
+  function namedListCreation(text) {
+    const command = text.trim().replace(/[.!?।]+$/, '');
+    const match =
+      command.match(/(?:\b(?:list|checklist)\s+(?:banao|bana do|banaiye|bana dijiye)\b|(?:लिस्ट|सूची)\s+(?:बनाओ|बना दो|बनाइए))\s+(.+?)\s+(?:naam se|naam ki|नाम से|नाम की)$/iu) ||
+      command.match(/^(.+?)\s+(?:naam se|naam ki|नाम से|नाम की)\s+(?:(?:nayi|नई|ek|एक)\s+)*(?:list|checklist|लिस्ट|सूची)\s+(?:banao|bana do|banaiye|बनाओ|बना दो|बनाइए)$/iu) ||
+      command.match(/\b(?:make|create|start)\s+.*?\b(?:list|checklist)\s+(?:called|named)\s+(.+)$/iu);
+    return match?.[1].trim() || '';
+  }
+
   // "naam Birthday rakho" -> Birthday ; "Shopping naam ki list" -> Shopping
   function extractName(raw) {
     const title = raw.match(/(?:\b(?:name|title)\s+to|\bretitle\b.*?\bas|\bcall (?:this|that) (?:notes )?list|\bnaam badal kar|नाम(?: बदलकर)?)[ ]+(.+?)(?:\s+(?:kar dijiye|rakh do|rakhie|रखिए|करो))?[.!?।]?$/iu)?.[1];
@@ -389,7 +398,7 @@
       const mode = state.listNameFor;
       state.listNameFor = null;
       const parts = text.match(/^(.*?)\s+(?:(?:me|mai|mein|में)\s+(.+?)\s+(?:add\s+(?:karo|kro|kar do)|jodo|जोड़ो)|(?:and\s+)?add\s+(.+))$/iu);
-      const name = (parts?.[1] || text).trim().slice(0, 40);
+      const name = ((mode === 'create' && namedListCreation(text)) || parts?.[1] || text).trim().slice(0, 40);
       if (mode === 'create') createList(name);
       else renameOpenList(name);
       if (parts) speak(perform('add_items', { items: splitItems(parts[2] || parts[3]) }));
@@ -597,6 +606,7 @@
         || /\bwhats\s*app\b.*\bstory\b/iu.test(text)) return 'wa_status';
     if (/^(?:text|message|send)\s+|\b(?:text|message)\s+(?:karo|kro|karna|bhejo)|\b(?:bhejo|bhej do|likh do|send)\b|टेक्स्ट|मैसेज|भेजो|लिखो/iu.test(text)
         || /\bse bolna\b/iu.test(text) && findContact(text.split(/\bse bolna\b/iu)[0]) !== null) return 'wa_message';
+    if (namedListCreation(text)) return 'notes_create';
     if (LIST_WORD.test(text)) {
       if (/\b(?:rename|retitle|naam|change\b.*\bname|call (?:this|that))\b|नाम/iu.test(text)) return 'notes_rename';
       if (/\b(?:create|new|fresh|make|set up|start|banao|bana|banani|taiyar)\b|बनानी|बनाओ|बनाइए|नई|तैयार/iu.test(text)) return 'notes_create';
@@ -645,7 +655,7 @@
         return;
       }
       case 'notes_create': {
-        const name = extractName(text);
+        const name = namedListCreation(text) || extractName(text);
         if (name) createList(name);
         else startNewList();
         return;
@@ -967,7 +977,7 @@
   }
 
   function createList(title, announce = true) {
-    const note = { id: newId(), title, items: [], updated: Date.now() };
+    const note = { id: newId(), title: title.slice(0, 40), items: [], updated: Date.now() };
     state.notes.push(note);
     saveNotes();
     openList(note.id);
