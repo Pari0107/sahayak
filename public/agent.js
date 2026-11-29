@@ -163,7 +163,7 @@
     if (has(/whatsapp|व्हाट्स|वाट्स/) && has(/kholo|khol|open|खोल/)) return 'wa_open';
     if (has(/google|search|सर्च|गूगल|dhoond|ढूंढ|खोज/)) return 'search';
     if (has(/naam|name/) && has(/rakh|badal|rename/)) return 'notes_rename';
-    if (has(/delete|hata|हटा|डिलीट/)) return 'notes_delete';
+    if (isListDeletion(t)) return 'notes_delete';
     if (has(/save|सेव|ho gaya|हो गया/)) return 'notes_save';
     if (has(/kholo|open|खोल|dikhao|दिखाओ/)) return 'notes_open';
     if (has(/nayi|naya|nai|banao|banani|बनाओ|नई|नया|new list|make/)) return 'notes_create';
@@ -431,6 +431,8 @@
       return;
     }
 
+    if (handleListCorrection(text)) return;
+
     const explicitIntent = contextualIntent(text);
     if (explicitIntent === 'notes_add') {
       const content = text.replace(/^(?:(?:please\s+)?add|जोड़ो|इसमें|इसमे|isme|usme)\s+/iu, '')
@@ -457,8 +459,57 @@
     route(intent, text);
   }
 
+  function isListDeletion(text) {
+    const command = text.trim().replace(/[.!?।]+$/, '');
+    return /^(?:please )?(?:(?:delete|remove) (?:this |the |entire |whole )*(?:list|checklist)|(?:yeh? |is |poori |puri )*(?:list|checklist)(?: ko)? (?:delete|hata)(?: karni hai| kar do| karo| kro| do)?|(?:ये |यह |इस |पूरी )*(?:लिस्ट|सूची)(?: को)? (?:हटा दो|हटाओ|डिलीट करो|डिलीट कर दो))(?: please)?$/iu.test(command);
+  }
+
+  function handleListCorrection(text) {
+    const note = state.screen === 'note_edit' && findList(state.openListId);
+    if (!note || isListDeletion(text)) return false;
+
+    const command = text.trim().replace(/[.!?।]+$/, '');
+    const replacement =
+      command.match(/^replace\s+(.+?)\s+with\s+(.+)$/iu) ||
+      command.match(/^(?:remove|delete)\s+(.+?)\s*[,;]?\s+(?:and\s+)?add\s+(.+?)(?:\s+instead)?$/iu) ||
+      command.match(/^(.+?)\s+(?:hata\s*(?:do|o)|hatao|हटा दो|हटाओ)[,;]?\s+(?:uski jagah|uske badle|उसकी जगह|उसके बदले)\s+(.+?)(?:\s+(?:add\s+(?:karo|kro|kar do)|daal do|jodo|जोड़ो|डाल दो))?$/iu);
+    const removal = command.match(/^(?:remove|delete)\s+(.+)$/iu) ||
+      command.match(/^(.+?)\s+(?:hata do|hatao|delete karo|हटा दो|हटाओ|डिलीट करो)$/iu);
+
+    if (!replacement && !removal) return false;
+    const target = (replacement || removal)[1].trim().replace(/\s+(?:ko|को)$/iu, '');
+    const normalize = (value) => value.normalize('NFKC').trim().toLowerCase().replace(/\s+/g, ' ');
+    const numbered = target.match(/^(?:item(?: number)?|आइटम(?: नंबर)?)\s+(\d+)$/iu);
+    const matches = numbered
+      ? note.items.map((_, index) => index).filter((index) => index + 1 === Number(numbered[1]))
+      : note.items.map((item, index) => normalize(item) === normalize(target) ? index : -1).filter((index) => index >= 0);
+
+    if (matches.length !== 1) {
+      speak(matches.length
+        ? L(['Is naam ke ek se zyada items hain. Item number boliye.', 'More than one item has that name. Say the item number.'])
+        : L([`“${target}” is list mein nahi mila.`, `I couldn't find “${target}” in this list.`]));
+      return true;
+    }
+
+    const index = matches[0];
+    const previous = note.items[index];
+    if (replacement) {
+      const next = replacement[2].trim().slice(0, 60);
+      if (!next) return true;
+      note.items[index] = next;
+      speak(L([`${previous} ki jagah ${next} add kar diya.`, `Replaced ${previous} with ${next}.`]));
+    } else {
+      note.items.splice(index, 1);
+      speak(L([`${previous} hata diya.`, `Removed ${previous}.`]));
+    }
+    touch(note);
+    render();
+    return true;
+  }
+
   // Prefer a clear action or a reply to the current task before classifying an isolated sentence.
   function contextualIntent(text) {
+    if (isListDeletion(text)) return 'notes_delete';
     if (/(?:\b(?:(?:video|voice)\s+call|call\s+(?:karo|kro|karna|lagao)|call\s+\w+)\b|कॉल)/iu.test(text)) return 'wa_call';
     if (/(?:\b(?:text|message)\s+(?:karo|kro|karna|bhejo)|\b(?:bhejo|bhej do|likh do|send)\b|टेक्स्ट|मैसेज|भेजो|लिखो)/iu.test(text)) return 'wa_message';
     if (/(?:\b(?:list|notes?)\b|लिस्ट|सूची)/iu.test(text)) {
@@ -526,11 +577,15 @@
         return;
       }
       case 'notes_delete':
+        if (!isListDeletion(text)) {
+          speak(L(['Kisi item ko hatane ke liye uska naam boliye.', 'To remove an item, say its name.']));
+          return;
+        }
         if (!state.openListId) {
           speak(L(['Kaunsi list delete karni hai? Pehle list kholiye.', 'Which list should I delete? Please open it first.']));
           return;
         }
-        askConfirm('notes_delete', {});
+        askConfirm('notes_delete', { listId: state.openListId });
         return;
       case 'notes_save':
         perform('save_list', {});
@@ -585,6 +640,10 @@
       speak(L(['Theek hai.', 'Okay, cancelled.']));
       return;
     }
+    if (p.intent === 'notes_delete' && !/^(?:haan|haa|han|ha|yes|हाँ|हां|हा|जी|जी हाँ)[.!।]?$/iu.test(t)) {
+      askConfirm(p.intent, p.data);
+      return;
+    }
     if (/(^|\s)(haan|haa|han|ha|ji|yes|हाँ|हां|हा|जी|सही|ठीक|bhejo|karo)(\s|$|[।!.])/.test(t)) {
       state.pending = null;
       speak(runConfirmed(p));
@@ -602,6 +661,7 @@
         startGuide({ type: 'google', query: p.data.query });
         return '';
       case 'notes_delete':
+        if (p.data.listId !== state.openListId) return L(['List badal gayi hai.', 'The open list has changed.']);
         return perform('delete_list', {});
       case 'wa_message': {
         const c = p.data.contact;
