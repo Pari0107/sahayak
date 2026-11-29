@@ -10,9 +10,11 @@
   const choicesEl = $('choices');
   const statusEl = $('status');
 
-  const EMB_ID = 'Xenova/paraphrase-multilingual-MiniLM-L12-v2';
+  const useE5 = new URLSearchParams(window.location.search).get('model') === 'e5';
+  const embeddingModel = useE5
+    ? { id: 'Xenova/multilingual-e5-small', prefix: 'query: ', threshold: 0.8, margin: 0.02 }
+    : { id: 'Xenova/paraphrase-multilingual-MiniLM-L12-v2', prefix: '', threshold: 0.5, margin: 0 };
   const LIB_URL = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3';
-  const MATCH_THRESHOLD = 0.5;
   const MAX_ITEMS = 30;
 
   // aliases: other ways people say the name, in Hindi (Devanagari), Hinglish and English.
@@ -176,9 +178,9 @@
     statusEl.textContent = L(['Samajh ka model load ho raha hai (pehli baar thoda time lagega)...', 'Loading the understanding model (the first time takes a while)...']);
     try {
       const { pipeline } = await import(LIB_URL);
-      const extractor = await pipeline('feature-extraction', EMB_ID, { dtype: 'q8' });
+      const extractor = await pipeline('feature-extraction', embeddingModel.id, { dtype: 'q8' });
       const embed = async (text) => {
-        const out = await extractor(text, { pooling: 'mean', normalize: true });
+        const out = await extractor(embeddingModel.prefix + text, { pooling: 'mean', normalize: true });
         return Array.from(out.data);
       };
       const samples = [];
@@ -201,12 +203,15 @@
     if (state.embed) {
       try {
         const vec = await state.embed(text);
-        let best = { intent: null, score: 0 };
-        state.samples.forEach((s) => {
-          const score = dot(vec, s.vec);
-          if (score > best.score) best = { intent: s.intent, score };
-        });
-        if (best.score >= MATCH_THRESHOLD) return best.intent;
+        const scores = new Map();
+        for (const sample of state.samples) {
+          const similarity = dot(vec, sample.vec);
+          scores.set(sample.intent, Math.max(similarity, scores.get(sample.intent) ?? -1));
+        }
+        const [best, runnerUp] = [...scores].sort((a, b) => b[1] - a[1]);
+        if (best[1] >= embeddingModel.threshold && best[1] - runnerUp[1] >= embeddingModel.margin) {
+          return best[0];
+        }
       } catch (e) {
         console.warn('Embedding failed; using keyword understanding', e);
       }
