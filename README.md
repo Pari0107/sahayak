@@ -21,3 +21,7 @@ Open [localhost:3000](http://localhost:3000/) and allow microphone access in a b
 3. Say “Doodh, anda aur bread.”
 4. Say “Bread hata do, uski jagah poha add karo.”
 5. Say “Save karo,” then “Kal ka samaan list kholo.”
+
+## Compare understanding models
+
+The normal demo uses MiniLM. Open the [E5 Small trial](https://pari0107.github.io/sahayak/?model=e5) to try the same flows with multilingual E5 Small. Both links use the same saved lists in the same browser. E5 Small downloads about 118 MB of quantized weights on first use.
