@@ -29,6 +29,7 @@
     mode: 'learn',          // 'learn' = user taps; 'do' = routine steps move on by themselves
     screen: 'home',
     openListId: null,
+    listCorrection: null,
     listNameFor: null,      // 'create' or 'rename': the next utterance is a list name
     slot: null,             // The contact or message still needed for a WhatsApp action
     contact: null,          // WhatsApp chat currently open
@@ -431,6 +432,31 @@
       return;
     }
 
+    if (state.listCorrection) {
+      const correction = state.listCorrection;
+      if (/^(?:cancel|band karo|रद्द)[.!।]?$/iu.test(t)) {
+        state.listCorrection = null;
+        speak(L(['Theek hai.', 'Okay, cancelled.']));
+        return;
+      }
+      const number = t.match(/^(?:(?:item\s+)?(?:number\s+)?|(?:आइटम\s+)?(?:नंबर\s+)?)([0-9०-९]+)[.!।]?$/u)?.[1];
+      if (number) {
+        const index = Number(number.replace(/[०-९]/g, (digit) => String('०१२३४५६७८९'.indexOf(digit)))) - 1;
+        const { note, items, matches, next } = correction;
+        if (state.openListId !== note.id || note.items.length !== items.length || note.items.some((item, i) => item !== items[i])) {
+          state.listCorrection = null;
+          speak(L(['List badal gayi hai. Dobara boliye.', 'The list has changed. Please repeat the correction.']));
+        } else if (matches.includes(index)) {
+          state.listCorrection = null;
+          applyListCorrection(note, index, next);
+        } else {
+          promptListCorrection();
+        }
+        return;
+      }
+      state.listCorrection = null;
+    }
+
     if (handleListCorrection(text)) return;
 
     const explicitIntent = contextualIntent(text);
@@ -472,11 +498,18 @@
     const replacement =
       command.match(/^replace\s+(.+?)\s+with\s+(.+)$/iu) ||
       command.match(/^(?:remove|delete)\s+(.+?)\s*[,;]?\s+(?:and\s+)?add\s+(.+?)(?:\s+instead)?$/iu) ||
-      command.match(/^(.+?)\s+(?:hata\s*(?:do|o)|hatao|हटा दो|हटाओ)[,;]?\s+(?:uski jagah|uske badle|उसकी जगह|उसके बदले)\s+(.+?)(?:\s+(?:add\s+(?:karo|kro|kar do)|daal do|jodo|जोड़ो|डाल दो))?$/iu);
+      command.match(/^(.+?)\s+(?:hata\s+do|hatao|हटा दो|हटाओ)[,;]?\s+(?:(?:aur|and|फिर|और)\s+)?(?:uski jagah|uske badle|उसकी जगह|उसके बदले)\s+(.+?)(?:\s+(?:add\s+(?:karo|kro|(?:kar|kr) do)|daal do|jodo|जोड़ो|डाल दो))?$/iu) ||
+      command.match(/^(.+?)\s+(?:hata\s+do|hatao|हटा दो|हटाओ)[,;]?\s+(?:aur|and|phir|फिर|और)\s+(.+?)\s+(?:add(?:\s+(?:karo|kro|(?:kar|kr) do))?|daal do|jodo|जोड़ो|डाल दो)$/iu);
     const removal = command.match(/^(?:remove|delete)\s+(.+)$/iu) ||
       command.match(/^(.+?)\s+(?:hata do|hatao|delete karo|हटा दो|हटाओ|डिलीट करो)$/iu);
 
-    if (!replacement && !removal) return false;
+    if (!replacement && !removal) {
+      if (/\s(?:hata do|hatao|हटा दो|हटाओ)[,;]?\s+.+/iu.test(command)) {
+        speak(L(['Kaunsa item hatana hai aur uski jagah kya add karna hai?', 'Which item should I remove, and what should I add in its place?']));
+        return true;
+      }
+      return false;
+    }
     const target = (replacement || removal)[1].trim().replace(/\s+(?:ko|को)$/iu, '');
     const normalize = (value) => value.normalize('NFKC').trim().toLowerCase().replace(/\s+/g, ' ');
     const numbered = target.match(/^(?:item(?: number)?|आइटम(?: नंबर)?)\s+(\d+)$/iu);
@@ -484,18 +517,33 @@
       ? note.items.map((_, index) => index).filter((index) => index + 1 === Number(numbered[1]))
       : note.items.map((item, index) => normalize(item) === normalize(target) ? index : -1).filter((index) => index >= 0);
 
-    if (matches.length !== 1) {
-      speak(matches.length
-        ? L(['Is naam ke ek se zyada items hain. Item number boliye.', 'More than one item has that name. Say the item number.'])
-        : L([`“${target}” is list mein nahi mila.`, `I couldn't find “${target}” in this list.`]));
+    const next = replacement ? replacement[2].trim().slice(0, 60) : null;
+    if (!matches.length) {
+      speak(L([`“${target}” is list mein nahi mila.`, `I couldn't find “${target}” in this list.`]));
       return true;
     }
+    if (matches.length > 1) {
+      state.listCorrection = { note, items: [...note.items], matches, next };
+      promptListCorrection();
+      return true;
+    }
+    applyListCorrection(note, matches[0], next);
+    return true;
+  }
 
-    const index = matches[0];
+  function promptListCorrection() {
+    const { matches, items } = state.listCorrection;
+    const numbers = matches.map((index) => index + 1).join(', ');
+    speak(L([`Kaunsa item? Number boliye: ${numbers}.`, `Which item? Say its number: ${numbers}.`]));
+    showChoices(matches.map((index) => ({
+      label: `${index + 1}. ${items[index]}`,
+      onClick: () => handleText(String(index + 1)),
+    })));
+  }
+
+  function applyListCorrection(note, index, next) {
     const previous = note.items[index];
-    if (replacement) {
-      const next = replacement[2].trim().slice(0, 60);
-      if (!next) return true;
+    if (next !== null) {
       note.items[index] = next;
       speak(L([`${previous} ki jagah ${next} add kar diya.`, `Replaced ${previous} with ${next}.`]));
     } else {
@@ -504,7 +552,6 @@
     }
     touch(note);
     render();
-    return true;
   }
 
   // Prefer a clear action or a reply to the current task before classifying an isolated sentence.
@@ -891,6 +938,8 @@
   }
 
   function closeList() {
+    state.listCorrection = null;
+    showChoices([]);
     state.listNameFor = null;
     saveNotes();
     state.openListId = null;
@@ -1006,6 +1055,7 @@
     if (id.startsWith('back-') || id === 'go-home') {
       state.slot = null;
       state.pending = null;
+      state.listCorrection = null;
       state.listNameFor = null;
       showChoices([]);
 
@@ -1287,6 +1337,7 @@
         const items = note.items.length
           ? note.items.map((it, i) => `
               <div class="item">
+                <span class="item-number" aria-hidden="true">${i + 1}.</span>
                 <input id="item-${i}" data-item="${i}" aria-label="Item ${i + 1}" value="${esc(it)}" maxlength="60">
                 ${BTN('del-' + i, '×', 'mini', 'Delete item ' + (i + 1))}
               </div>`).join('')
