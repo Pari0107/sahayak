@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="hi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sahayak</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1 data-i18n="title">Sahayak</h1>
+  </header>
+
+  <main>
+    <section class="left">
+      <div class="controls">
+        <label>
+          <span data-i18n="langLabel">Bhasha / Language</span>
+          <select id="lang">
+            <option value="hi" data-i18n="optHindi">Hindi</option>
+            <option value="en" data-i18n="optEnglish">English</option>
+          </select>
+        </label>
+        <label>
+          <span data-i18n="modeLabel">Mode</span>
+          <select id="mode">
+            <option value="learn" data-i18n="modeLearn">Learning mode</option>
+            <option value="do" data-i18n="modeDo">Do-it-for-me mode</option>
+          </select>
+        </label>
+      </div>
+
+      <div id="chatView" class="chat-view">
+        <div id="chat" class="chat" aria-live="polite"></div>
+        <div id="choices" class="choices"></div>
+
+        <form id="typeForm" class="typeForm">
+          <input id="typed" type="text" autocomplete="off" data-i18n-ph="placeholder" placeholder="Yahan type kijiye ya mic dabayein">
+          <button type="submit" data-i18n="send">Bhejein</button>
+          <button type="button" id="mic" class="mic" data-i18n-aria="micLabel" aria-label="Bolne ke liye mic dabayein">🎤</button>
+        </form>
+        <div id="status" class="status"></div>
+      </div>
+    </section>
+
+    <section class="right">
+      <div class="phone">
+        <div class="notch"></div>
+        <div id="screen" class="screen"></div>
+      </div>
+    </section>
+  </main>
+
+  <script src="agent.js"></script>
+</body>
+</html>
