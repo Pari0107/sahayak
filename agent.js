@@ -333,9 +333,14 @@
 
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 
+  let micActive = false;
+
   function listen() {
+    if (micActive) return;
+    micActive = true;
     const start = () => {
       if (!SR) {
+        micActive = false;
         speak(L(['Is browser mein mic nahi chal raha. Neeche type kijiye.', 'The mic does not work in this browser. Please type below.']));
         return;
       }
@@ -343,13 +348,22 @@
       rec.lang = langCode();
       rec.interimResults = false;
       rec.maxAlternatives = 1;
-      statusEl.textContent = L(['Sun raha hoon...', 'Listening...']);
+      const listening = L(['Sun raha hoon...', 'Listening...']);
+      statusEl.textContent = listening;
       rec.onresult = (e) => {
         statusEl.textContent = '';
         handleText(e.results[0][0].transcript);
       };
+      rec.onend = () => {
+        micActive = false;
+        if (statusEl.textContent === listening) statusEl.textContent = '';
+      };
       rec.onerror = (e) => {
         statusEl.textContent = '';
+        if (e.error === 'aborted') {
+          statusEl.textContent = L(['Dobara mic dabaiye.', 'Tap the mic to try again.']);
+          return;
+        }
         addMsg('sys', `Mic error: ${e.error}`);
         if (e.error === 'no-speech') {
           speak(L(['Main sun raha hoon. Bolna shuru kijiye.', 'I am listening. Please start speaking.']));
@@ -359,7 +373,7 @@
           speak(L(['Mic mein dikkat hui. Neeche type kijiye.', 'There was a mic problem. Please type below.']));
         }
       };
-      try { rec.start(); } catch (err) { statusEl.textContent = ''; }
+      try { rec.start(); } catch (err) { micActive = false; statusEl.textContent = ''; }
     };
     // Wait until the app stops speaking, so the mic does not hear its own voice.
     if ('speechSynthesis' in window && speechSynthesis.speaking) {
@@ -631,6 +645,8 @@
       .trim();
   }
 
+  const SEND_SUFFIX = /(?:\s|^)(?:bhej(?:na hai|o| do| dijiye)|भेज(?:ना है|ना|ो| दो| दीजिए))[.!?।]?$/iu;
+
   // Route explicit commands before similarity matching or treating a reply as a list item.
   function contextualIntent(text) {
     if (/^(?:(?:can|could|would) you\s+|please\s+)?(?:search|look\s+(?:up|for|online)|find)\b/iu.test(text)) return 'search';
@@ -638,7 +654,8 @@
     if (/^(?:cancel|ruk jao|band karo|रुक जाओ|रद्द)[.!?।]?$/iu.test(text)) return 'cancel';
     if (/(?:\bstatus\b|स्टेटस)/iu.test(text) && /\b(?:photo|pic(?:ture)?|selfie|image|tasveer|post|share|lagao|lagani|daal|chadha)\b|फोटो|तस्वीर|लगानी|डाल/iu.test(text)
         || /\bwhats\s*app\b.*\bstory\b/iu.test(text)) return 'wa_status';
-    if (/^(?:text|message|send)\s+|\b(?:text|message)\s+(?:karo|kro|karna|bhejo)|\b(?:bhejo|bhej do|likh do|send)\b|टेक्स्ट|मैसेज|भेजो|लिखो/iu.test(text)
+    if (SEND_SUFFIX.test(text) && /\s(?:ko|को)\s+/iu.test(text)) return 'wa_message';
+    if (/^(?:text|message|send)\s+|\b(?:text|message)\s+(?:karo|kro|karna|bhejo)|\b(?:bhejo|bhej do|likh do|send)\b|टेक्स्ट|मैसेज|मेसेज|भेजो|लिखो/iu.test(text)
         || /\bse bolna\b/iu.test(text) && findContact(text.split(/\bse bolna\b/iu)[0]) !== null) return 'wa_message';
     if (namedListCreation(text)) return 'notes_create';
     if (LIST_WORD.test(text)) {
@@ -936,24 +953,31 @@
   // Reads one WhatsApp sentence: who, what to write, and voice or video. Missing parts come from
   // the shared context when the sentence points back to it, otherwise they stay empty.
   function parseWa(text) {
-    // Hinglish and Devanagari cue words: text, message, likho, bolo, bhejo, and their Hindi forms.
-    const cue = /\b(?:text|message|msg|likh(?:o|do|na)|likh do|bolo|bolna|keh ?do|bhej(?:o|do|na))\b|टेक्स्ट|मैसेज|संदेश|लिखो|लिख दो|लिखना|बोलो|भेजो|भेज दो|भेजना|कहो|कह दो/iu;
+    const cue = /\b(?:text|message|msg|likh(?:o|do|na)|likh do|bolo|bolna|keh ?do|bhej(?:o|do|na))\b|टेक्स्ट|मैसेज|मेसेज|संदेश|लिखो|लिख दो|लिखना|बोलो|भेजो|भेज दो|भेजना|कहो|कह दो/iu;
     const direct = text.match(/^(?:text|message|send)\s+(.+?)(?:\s+a message\s+(?:saying|that)\s+|\s+that\s+|\s*:\s*)(.+)$/iu);
+    const suffix = text.match(SEND_SUFFIX);
+    const beforeSend = suffix ? text.slice(0, suffix.index).trim() : '';
+    const toRecipient = beforeSend.match(/^(.+?)\s+(?:ko|को)(?:\s+(.*))?$/iu);
     const marker = text.match(cue);
-    const recipient = direct?.[1] ?? (marker && marker.index > 0 ? text.slice(0, marker.index) : text);
-    let message = direct?.[2] ?? '';
-    if (!direct && marker?.index > 0) {
+    let recipient = text;
+    let message = '';
+    if (direct) {
+      [, recipient, message] = direct;
+    } else if (toRecipient) {
+      [, recipient, message = ''] = toRecipient;
+    } else if (marker?.index > 0) {
+      recipient = text.slice(0, marker.index);
       message = text.slice(marker.index + marker[0].length).trim()
-        .replace(/^(?:(?:bhej do|bhejo|kar do|kar dijiye|karna hai|karo|kro|भेज दो|भेजो|कर दो|करो|करना है)(?=\s|$)\s*)+/iu, '')
+        .replace(/^(?:(?:bhej do|bhejo|bhejna hai|kar do|kar dijiye|karna hai|karo|kro|भेज दो|भेजो|भेजना है|भेजना|कर दो|करो|करना है)(?=\s|[.!?।]|$)\s*)+/iu, '')
         .replace(/^(?:ki|ye|कि|ये)\s+/iu, '');
     }
+    message = message.trim();
+    if (/^(?:(?:a |ek |एक )?(?:text|message|msg|मैसेज|मेसेज|संदेश))?[.!?।]?$/iu.test(message)) message = '';
+    if (/^(?:phir se|dobara|wahi|wohi|vahi|फिर से|वही)(?:\s+(?:bhejo|bhej do|भेजो|भेज दो))?[.!?।]?$/iu.test(message)) {
+      message = state.ctx.lastMessage || '';
+    }
     const named = findContact(recipient);
-    if (/^(?:phir se|dobara|wahi|wohi|vahi|फिर से|वही)(?:\s+(?:bhejo|bhej do|भेजो|भेज दो))?\s*[.!?।]?$/iu.test(message)) message = '';
-    if (!message && /wahi|wohi|vahi|phir se|dobara|वही|फिर से/i.test(text)) message = state.ctx.lastMessage || '';
-    const contact = named !== null ? named : (PRONOUN.test(text) ? state.ctx.contact : null);
-    // Repeat words ("phir se", "dobara", "wahi") are not the message itself.
-    message = message.replace(/^(?:phir se|dobara|wahi|vahi)\s*/i, '').replace(/\s*(?:phir se|dobara|bhejo)$/i, '').trim();
-    if (!message && /wahi|wohi|vahi|phir se|dobara|वही|फिर से/i.test(text)) message = state.ctx.lastMessage || '';
+    const contact = named !== null ? named : (PRONOUN.test(recipient) ? state.ctx.contact : null);
     return { contact, kind: /video|वीडियो/i.test(text) ? 'video' : /voice|वॉइस/i.test(text) ? 'voice' : (PRONOUN.test(text) ? state.ctx.lastCall : null) || 'voice', message: message.slice(0, 200) };
   }
 
