@@ -237,9 +237,11 @@
 
   // "naam Birthday rakho" -> Birthday ; "Shopping naam ki list" -> Shopping
   function extractName(raw) {
+    const title = raw.match(/(?:\b(?:name|title)\s+to|\bretitle\b.*?\bas|\bcall (?:this|that) (?:notes )?list|\bnaam badal kar|नाम(?: बदलकर)?)[ ]+(.+?)(?:\s+(?:kar dijiye|rakh do|rakhie|रखिए|करो))?[.!?।]?$/iu)?.[1];
+    if (title) return title.trim();
     let m = raw.match(/(?:naam|name)\s+(?:ka\s+|ki\s+|ke\s+)?(.+)$/i);
     if (m) {
-      const cut = m[1].split(/\s+(?:rakh|rakho|rakhdo|rakh do|hai|karo|kar do|do|banao|ki list|list)\b/i)[0];
+      const cut = m[1].split(/\s+(?:rakh|rakho|rakhdo|rakh do|hai|karo|kar do|kar dijiye|do|banao|ki list|list)\b/i)[0];
       const name = cleanText(cut.replace(/[,।]/g, ' '));
       if (name) return name;
     }
@@ -395,7 +397,7 @@
     }
     if (state.slot) {
       const s = state.slot;
-      if (/band karo|cancel|रद्द/.test(t) || (s.kind === 'contact' && /^(?:nahi|nahin|nhi|no|नहीं|नही)[.!।]?$/iu.test(t))) {
+      if (/^(?:band karo|cancel|रद्द)[.!?।]?$/iu.test(t) || (s.kind === 'contact' && /^(?:nahi|nahin|nhi|no|नहीं|नही)[.!।]?$/iu.test(t))) {
         state.slot = null;
         speak(L(['Theek hai, ruk gaya.', 'Okay, I have stopped.']));
         return;
@@ -564,26 +566,48 @@
     render();
   }
 
+  const LIST_WORD = /\b(?:list|checklist|notes)\b|(?:लिस्ट|सूची|नोट्स)/iu;
+  const SEARCH_COMMAND = /\b(?:search|look\s+(?:up|for|online)|find|google|(?:pata|check) karo|(?:dhoon[dh]*|dhund[oh]*|khojo)|nikaal(?:na|\s+do)|dekhna hai)\b|(?:सर्च|गूगल|खोज|ढूँढ|ढूंढ|पता (?:करो|बताओ)|ऑनलाइन)/iu;
+
   function isNotesOpenRequest(text) {
-    return /\b(?:list|checklist|notes)\b|लिस्ट|सूची|नोट्स/iu.test(text)
-      && /\b(?:open|reopen|kholo|kholna|khol|kholiye|dikhao)\b|खोलो|खोलना|खोलिए|दिखाओ/iu.test(text);
+    return LIST_WORD.test(text)
+      && /\b(?:open|reopen|kholo|kholna|khol|kholiye|dikha(?:o|\s+do)|show|(?:bring|take me) back)\b|(?:खोलो|खोलना|खोलिए|खोल दीजिए|दिखाओ)/iu.test(text);
   }
 
   function requestedListTitle(text) {
     if (!isNotesOpenRequest(text)) return cleanText(text);
-    return cleanText(text.replace(/\b(?:reopen|checklist|that|previous|last|pichh?li|w[ae]pis|waapas|wahi|wohi|kholna|kholiye|dikhao|karo|kro|again|back)\b|पिछली|वापस|वही|खोलो|खोलना|खोलिए|दिखाओ|सूची|नोट्स/giu, ' '));
+    return cleanText(text.replace(/\b(?:reopen|checklist|that|previous|last|saved|pichh?li|purani|w[ae]pis|waapas|wahi|wohi|kholna|kholiye|dikhao|dikha|show|bring|take me|phir se|dijiye|karo|kro|again|back|i was using)\b|पिछली|वापस|वही|खोल दीजिए|खोलो|खोलना|खोलिए|दिखाओ|सूची|नोट्स|मेरी|की/giu, ' '));
   }
 
-  // Prefer a clear action or a reply to the current task before classifying an isolated sentence.
+  function searchQuery(text) {
+    return text.trim()
+      .replace(/^(?:google\s+(?:par|pe|se)|गूगल पर)\s+/iu, '')
+      .replace(/^(?:(?:can|could|would) you\s+|please\s+)?(?:(?:use\s+)?google\s+(?:to\s+)?(?:find\s+)?|(?:search(?:\s+for)?|look\s+(?:up|for|online\s+for)|find(?:\s+out)?)\s+)/iu, '')
+      .replace(/\s+(?:on google|google (?:par|pe|se)|गूगल पर)(?=\s|[.!?।]|$)/giu, '')
+      .replace(/\s+(?:(?:search|check|pata)\s+(?:kar do|karo|karna hai)|dhoon(?:dho|do|d)|khojo|nikaal do|सर्च करो|खोज(?:ो|िए)|ढूँढो|ढूंढो|पता करो)$/iu, '')
+      .trim();
+  }
+
+  // Route explicit commands before similarity matching or treating a reply as a list item.
   function contextualIntent(text) {
+    if (/^(?:(?:can|could|would) you\s+|please\s+)?(?:search|look\s+(?:up|for|online)|find)\b/iu.test(text)) return 'search';
     if (isListDeletion(text)) return 'notes_delete';
-    if (/(?:\b(?:(?:video|voice)\s+call|call\s+(?:karo|kro|karna|lagao)|call\s+\w+)\b|कॉल)/iu.test(text)) return 'wa_call';
-    if (/(?:\b(?:text|message)\s+(?:karo|kro|karna|bhejo)|\b(?:bhejo|bhej do|likh do|send)\b|टेक्स्ट|मैसेज|भेजो|लिखो)/iu.test(text)) return 'wa_message';
-    if (isNotesOpenRequest(text)) return 'notes_open';
-    if (/(?:\b(?:list|notes?)\b|लिस्ट|सूची)/iu.test(text)) {
-      if (/\b(?:create|new|make|banao|banani|nayi)\b|बनानी|बनाओ|नई/iu.test(text)) return 'notes_create';
-      if (/\b(?:rename|naam)\b|नाम/iu.test(text)) return 'notes_rename';
+    if (/^(?:cancel|ruk jao|band karo|रुक जाओ|रद्द)[.!?।]?$/iu.test(text)) return 'cancel';
+    if (/(?:\bstatus\b|स्टेटस)/iu.test(text) && /\b(?:photo|pic(?:ture)?|selfie|image|tasveer|post|share|lagao|lagani|daal|chadha)\b|फोटो|तस्वीर|लगानी|डाल/iu.test(text)
+        || /\bwhats\s*app\b.*\bstory\b/iu.test(text)) return 'wa_status';
+    if (/^(?:text|message|send)\s+|\b(?:text|message)\s+(?:karo|kro|karna|bhejo)|\b(?:bhejo|bhej do|likh do|send)\b|टेक्स्ट|मैसेज|भेजो|लिखो/iu.test(text)
+        || /\bse bolna\b/iu.test(text) && findContact(text.split(/\bse bolna\b/iu)[0]) !== null) return 'wa_message';
+    if (LIST_WORD.test(text)) {
+      if (/\b(?:rename|retitle|naam|change\b.*\bname|call (?:this|that))\b|नाम/iu.test(text)) return 'notes_rename';
+      if (/\b(?:create|new|fresh|make|set up|start|banao|bana|banani|taiyar)\b|बनानी|बनाओ|बनाइए|नई|तैयार/iu.test(text)) return 'notes_create';
+      if (/\b(?:save|keep|rakh lo)\b|सेव|सहेज/iu.test(text)) return 'notes_save';
+      if (isNotesOpenRequest(text)) return 'notes_open';
     }
+    if (/\b(?:video|voice|audio)\s+(?:pe\s+)?(?:call|ring)\b|\b(?:call|ring)\s+(?:karo|kro|karna|lagao|\w+)\b|कॉल|फोन लगाओ/iu.test(text)) return 'wa_call';
+    if (/whats\s*app|व्हाट्स|वाट्स/iu.test(text) && /\b(?:open|launch|bring up|take me|chalu|kholo|khol|dikhao|dikha)\b|खोल|दिखा/iu.test(text)) return 'wa_open';
+    if (SEARCH_COMMAND.test(text)
+        || /\b(?:mausam|timing|rate|result|route|address|office|office kahan hai)\b.*\b(?:batao|kahan hai|dekhna hai|nikaalna hai)\b|(?:कब है|का पता बताओ|कीमत पता करो)/iu.test(text)) return 'search';
+    if (/^(?:save(?:\s+karo)?|ho gaya|सेव करो|हो गया)[.!?।]?$/iu.test(text)) return 'notes_save';
     if (state.screen === 'note_edit' && state.openListId) {
       const noteCommand = keywordIntent(text.toLowerCase());
       if (['notes_delete', 'notes_save', 'notes_rename', 'notes_open', 'search', 'wa_open', 'wa_status'].includes(noteCommand)) return noteCommand;
@@ -612,7 +636,7 @@
         askConfirm('wa_status', {});
         return;
       case 'search': {
-        const query = cleanText(text);
+        const query = searchQuery(text.replace(/[.!?।]+$/, '').trim());
         if (!query) {
           speak(L(['Kya search karna hai? Bolein.', 'What should I search for? Please say it.']));
           return;
@@ -888,12 +912,19 @@
   // the shared context when the sentence points back to it, otherwise they stay empty.
   function parseWa(text) {
     // Hinglish and Devanagari cue words: text, message, likho, bolo, bhejo, and their Hindi forms.
-    const cue = '(?:\\btext\\b|\\bmessage\\b|\\bmsg\\b|\\blikh(?:o|do|na)\\b|\\bbolo\\b|\\bkeh ?do\\b|\\bbhej(?:o|do|na)\\b|टेक्स्ट|मैसेज|संदेश|लिखो|लिख दो|लिखना|बोलो|भेजो|भेज दो|भेजना|कहो|कह दो)';
-    const verb = '(?:kro|karo|kar do|karna|kar dijiye|bhejo|bhej do|do|करो|कर दो|करना|भेजो|भेज दो|कहो)?';
-    const m = text.match(new RegExp(`${cue}\\s*${verb}\\s*(?:ki\\s+|ye\\s+|कि\\s+|ये\\s+)?(.*)$`, 'i'));
-    let message = m ? m[m.length - 1].replace(/\s*(?:bhej ?do|bhejo|kar do|karo|kro|karna hai|hai|भेज दो|कर दो|करो|है)\s*$/i, '').trim() : '';
-    if (message.length < 2) message = '';
-    const named = findContact(m && m.index > 0 ? text.slice(0, m.index) : text);
+    const cue = /\b(?:text|message|msg|likh(?:o|do|na)|likh do|bolo|bolna|keh ?do|bhej(?:o|do|na))\b|टेक्स्ट|मैसेज|संदेश|लिखो|लिख दो|लिखना|बोलो|भेजो|भेज दो|भेजना|कहो|कह दो/iu;
+    const direct = text.match(/^(?:text|message|send)\s+(.+?)(?:\s+a message\s+(?:saying|that)\s+|\s+that\s+|\s*:\s*)(.+)$/iu);
+    const marker = text.match(cue);
+    const recipient = direct?.[1] ?? (marker && marker.index > 0 ? text.slice(0, marker.index) : text);
+    let message = direct?.[2] ?? '';
+    if (!direct && marker?.index > 0) {
+      message = text.slice(marker.index + marker[0].length).trim()
+        .replace(/^(?:(?:bhej do|bhejo|kar do|kar dijiye|karna hai|karo|kro|भेज दो|भेजो|कर दो|करो|करना है)(?=\s|$)\s*)+/iu, '')
+        .replace(/^(?:ki|ye|कि|ये)\s+/iu, '');
+    }
+    const named = findContact(recipient);
+    if (/^(?:phir se|dobara|wahi|wohi|vahi|फिर से|वही)(?:\s+(?:bhejo|bhej do|भेजो|भेज दो))?\s*[.!?।]?$/iu.test(message)) message = '';
+    if (!message && /wahi|wohi|vahi|phir se|dobara|वही|फिर से/i.test(text)) message = state.ctx.lastMessage || '';
     const contact = named !== null ? named : (PRONOUN.test(text) ? state.ctx.contact : null);
     // Repeat words ("phir se", "dobara", "wahi") are not the message itself.
     message = message.replace(/^(?:phir se|dobara|wahi|vahi)\s*/i, '').replace(/\s*(?:phir se|dobara|bhejo)$/i, '').trim();
