@@ -243,3 +243,5 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 2px solid 
 .note-row small { color: #59635a; }
 .delete-list { border: 0; color: #783b31; background: transparent; padding-left: 0; }
 .delete-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+.item .item-number { flex: 0 0 1.5em; text-align: right; color: #59635a; }
