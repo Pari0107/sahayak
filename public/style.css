@@ -44,12 +44,12 @@ select, input, button { font: inherit; padding: 10px; border-radius: 8px; border
 .choices { display: flex; gap: 8px; flex-wrap: wrap; }
 .choices button { background: #4b2aad; color: #fff; border: none; }
 
-.typeForm { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-.text-entry { display: flex; gap: 4px; min-width: 0; }
-.typeForm input { flex: 1; }
+.typeForm { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 4fr) minmax(0, 1fr); gap: 6px; }
+.typeForm > * { min-width: 0; }
 .typeForm button { background: #4b2aad; color: #fff; border: none; }
 .typeForm .mic { font-size: 17px; font-weight: 650; min-height: 46px; }
-.typeForm .text-entry button { background: #fff; color: #244d3a; border: 1px solid #bec9c1; padding-inline: 7px; }
+.typeForm .send-command { background: #fff; color: #244d3a; border: 1px solid #bec9c1; padding-inline: 0; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 .status { font-size: 13px; color: #555; min-height: 18px; }
 
@@ -198,7 +198,6 @@ header h1 { font-size: 21px; letter-spacing: -.02em; }
 .msg.bot { background: #f0f2ee; }
 .msg.user { background: #deeee5; }
 .choices button, .typeForm button { background: #244d3a; }
-.typeForm input { min-width: 0; }
 button { cursor: pointer; }
 button:focus-visible, a:focus-visible, input:focus-visible { outline: 2px solid #376daa; outline-offset: 2px; }
 

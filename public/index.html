@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Sahayak</title>
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=command-bar-504010">
 </head>
 <body>
   <header>
@@ -36,10 +36,11 @@
 
         <form id="typeForm" class="typeForm">
           <button type="button" id="mic" class="mic"><span aria-hidden="true">🎤</span> <span data-i18n="speak">Boliye</span></button>
-          <div class="text-entry">
-            <input id="typed" type="text" autocomplete="off" data-i18n-ph="placeholder" aria-label="Type a command" placeholder="Yahan likhiye">
-            <button type="submit" data-i18n="send">Bhejein</button>
-          </div>
+          <input id="typed" type="text" autocomplete="off" data-i18n-ph="placeholder" aria-label="Type a command" placeholder="Yahan likhiye">
+          <button type="submit" class="send-command">
+            <span aria-hidden="true">➤</span>
+            <span class="visually-hidden" data-i18n="send">Bhejein</span>
+          </button>
         </form>
         <div id="status" class="status"></div>
       </div>
