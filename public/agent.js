@@ -1461,8 +1461,7 @@
   });
   $('mic').addEventListener('click', listen);
 
-  // ---------- conversation threads: continue the last one, or start a new one ----------
-  // Silently opens a thread, used when the user types or speaks before choosing.
+  // ---------- saved conversation ----------
   function openThread() {
     state.thread = { id: newId(), turns: [], ctx: null, updated: Date.now() };
     state.ctx = { contact: null, listId: null, lastMessage: '', lastCall: null };
@@ -1471,39 +1470,22 @@
     saveThreads();
   }
 
-  function newThread() {
-    openThread();
-    speak(L(['Nayi baat shuru hai. Bataiye, kya karna hai?', 'New conversation started. What would you like to do?']));
-  }
-
-  function continueThread(th) {
-    state.thread = th;
-    state.ctx = th.ctx || { contact: null, listId: null, lastMessage: '', lastCall: null };
-    if (state.ctx.focus === 'chat' && CHATS[state.ctx.contact]) openChat(state.ctx.contact);
-    else if (findList(state.ctx.listId)) openList(state.ctx.listId);
-    else if (CHATS[state.ctx.contact]) openChat(state.ctx.contact);
-    th.turns.slice(-8).forEach((t) => addMsg(t.role === 'user' ? 'user' : 'bot', t.text));
-    speak(L(['Pichli baat jaari hai. Aage kya karein?', 'Continuing the last conversation. What next?']));
-  }
-
-  function startChoice() {
-    const last = threads.filter((th) => th.turns.length > 0).pop();
-    if (!last) {
-      openThread();
-      speak(L([
-        'Namaste! Main Sahayak hoon. Mic dabakar bolein, jaise: "ek nayi list banao" ya "meri photo WhatsApp status par lagao."',
-        'Hello! I am Sahayak. Press the mic and say, for example: "make a new list" or "post my photo on WhatsApp Status."',
-      ]));
+  function restoreConversation() {
+    const last = threads.filter((thread) => thread.turns.length > 0).pop();
+    if (last) {
+      state.thread = last;
+      state.ctx = last.ctx || state.ctx;
+      last.turns.slice(-8).forEach((turn) => addMsg(turn.role === 'user' ? 'user' : 'bot', turn.text));
       return;
     }
-    speak(L(['Namaste! Pichli baat jaari rakhein, ya nayi baat shuru karein?', 'Hello! Continue the last conversation, or start a new one?']));
-    showChoices([
-      { label: L(['Pichli baat jaari rakhein', 'Continue last conversation']), onClick: () => continueThread(last) },
-      { label: L(['Nayi baat shuru karein', 'Start a new conversation']), onClick: () => newThread() },
-    ]);
+    openThread();
+    addMsg('bot', L([
+      'Namaste! Mic dabakar boliye ya neeche likhiye.',
+      'Hello! Press the mic to speak, or type below.',
+    ]));
   }
 
   applyLang();
-  startChoice();
+  restoreConversation();
   loadUnderstanding();
 })();
