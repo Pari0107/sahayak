@@ -92,7 +92,7 @@
 
   function matchList(title) {
     const q = (title || '').toLowerCase().trim();
-    if (!q) return findList(state.openListId ?? state.ctx.listId);
+    if (!q) return findList(state.openListId) || findList(state.ctx.listId);
     let best = null;
     let score = 0;
     state.notes.forEach((n) => {
@@ -390,9 +390,14 @@
     }
     if (state.slot) {
       const s = state.slot;
-      if (/band karo|cancel|रद्द/.test(t)) {
+      if (/band karo|cancel|रद्द/.test(t) || (s.kind === 'contact' && /^(?:nahi|nahin|nhi|no|नहीं|नही)[.!।]?$/iu.test(t))) {
         state.slot = null;
         speak(L(['Theek hai, ruk gaya.', 'Okay, I have stopped.']));
+        return;
+      }
+      if (s.kind === 'contact' && isNotesOpenRequest(text)) {
+        state.slot = null;
+        route('notes_open', text);
         return;
       }
       if (s.kind === 'contact') {
@@ -554,14 +559,24 @@
     render();
   }
 
+  function isNotesOpenRequest(text) {
+    return /\b(?:list|checklist|notes)\b|लिस्ट|सूची|नोट्स/iu.test(text)
+      && /\b(?:open|reopen|kholo|kholna|khol|kholiye|dikhao)\b|खोलो|खोलना|खोलिए|दिखाओ/iu.test(text);
+  }
+
+  function requestedListTitle(text) {
+    if (!isNotesOpenRequest(text)) return cleanText(text);
+    return cleanText(text.replace(/\b(?:reopen|checklist|that|previous|last|pichh?li|w[ae]pis|waapas|wahi|wohi|kholna|kholiye|dikhao|karo|kro|again|back)\b|पिछली|वापस|वही|खोलो|खोलना|खोलिए|दिखाओ|सूची|नोट्स/giu, ' '));
+  }
+
   // Prefer a clear action or a reply to the current task before classifying an isolated sentence.
   function contextualIntent(text) {
     if (isListDeletion(text)) return 'notes_delete';
     if (/(?:\b(?:(?:video|voice)\s+call|call\s+(?:karo|kro|karna|lagao)|call\s+\w+)\b|कॉल)/iu.test(text)) return 'wa_call';
     if (/(?:\b(?:text|message)\s+(?:karo|kro|karna|bhejo)|\b(?:bhejo|bhej do|likh do|send)\b|टेक्स्ट|मैसेज|भेजो|लिखो)/iu.test(text)) return 'wa_message';
+    if (isNotesOpenRequest(text)) return 'notes_open';
     if (/(?:\b(?:list|notes?)\b|लिस्ट|सूची)/iu.test(text)) {
       if (/\b(?:create|new|make|banao|banani|nayi)\b|बनानी|बनाओ|नई/iu.test(text)) return 'notes_create';
-      if (/\b(?:open|kholo|dikhao)\b|खोलो|दिखाओ/iu.test(text)) return 'notes_open';
       if (/\b(?:rename|naam)\b|नाम/iu.test(text)) return 'notes_rename';
     }
     if (state.screen === 'note_edit' && state.openListId) {
@@ -638,7 +653,7 @@
         perform('save_list', {});
         return;
       case 'notes_open':
-        perform('open_list', { title: /^(?:open (?:this|that|the) list|(?:ye|wahi|wo) list kholo|(?:यह|वही) लिस्ट खोलो)[.!।]?$/iu.test(text) ? '' : cleanText(text) });
+        perform('open_list', { title: requestedListTitle(text) });
         return;
       case 'wa_message':
         waFlow('wa_message', parseWa(text));
@@ -770,8 +785,14 @@
       case 'open_list': {
         const note = matchList(a.title);
         if (!note) {
-          showChoices(state.notes.slice(-4).map((n) => ({ label: n.title, onClick: () => speak(perform('open_list', { title: n.title })) })));
-          return L(['Ye list nahi mili. In mein se chuniye.', 'I could not find that list. Please choose one of these.']);
+          state.screen = 'notes';
+          state.openListId = null;
+          render();
+          if (!state.notes.length) return L(['Abhi koi saved list nahi hai.', 'There are no saved lists yet.']);
+          showChoices(state.notes.slice(-4).reverse().map((n) => ({ label: n.title, onClick: () => openList(n.id) })));
+          return a.title
+            ? L(['Ye list nahi mili. In mein se chuniye.', 'I could not find that list. Please choose one of these.'])
+            : L(['Kaunsi list kholni hai?', 'Which list would you like to open?']);
         }
         openList(note.id);
         return L([`${note.title} khul gayi hai.`, `${note.title} is open.`]);
