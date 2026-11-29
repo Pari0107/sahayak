@@ -187,3 +187,59 @@ select, input, button { font: inherit; padding: 10px; border-radius: 8px; border
 .bar.green .back { color: #fff; }
 .bubble { max-width: 75%; margin: 6px 0; padding: 8px 10px; border-radius: 10px; background: #fff; box-shadow: 0 1px 1px rgba(0,0,0,.1); font-size: 14px; }
 .bubble.mine { margin-left: auto; background: #dcf8c6; }
+
+/* Keep the assistant and the practice phone visually separate. */
+body { background: #f4f5f2; color: #202720; }
+header { background: #fff; color: #202720; border-bottom: 1px solid #dce1db; }
+header h1 { font-size: 21px; letter-spacing: -.02em; }
+.chat { border: 1px solid #dce1db; }
+.msg.bot { background: #f0f2ee; }
+.msg.user { background: #deeee5; }
+.choices button, .typeForm button { background: #244d3a; }
+.typeForm input { min-width: 0; }
+button { cursor: pointer; }
+button:focus-visible, a:focus-visible, input:focus-visible { outline: 2px solid #376daa; outline-offset: 2px; }
+
+.phone { width: min(370px, calc(100vw - 32px)); padding: 29px 9px 21px; border-radius: 36px; box-shadow: 0 12px 28px #252b282b; }
+.screen { border-radius: 21px; }
+.home { padding: 32px 20px; background: linear-gradient(150deg, #e5e9da 13%, #c6d9ce 62%, #aac8c1); }
+.time { font-size: 48px; font-weight: 550; letter-spacing: -.06em; margin: 4px 0 30px; }
+.icon { border: 0; background: transparent; color: inherit; padding: 4px 0; }
+.icon span { box-shadow: 0 1px 4px #0002; }
+.bar { min-height: 51px; }
+.bar.green, .tabs { background: #204b41; }
+.bar.yellow, .bar.search-bar { background: #fbfaf5; color: #252923; border-bottom: 1px solid #ebe8dc; }
+.tabs .tab { border: 0; background: transparent; color: inherit; }
+.body { min-height: 0; overflow-y: auto; }
+.chat-row { width: 100%; border: 0; border-radius: 0; border-bottom: 1px solid #ebeeeb; background: #fff; display: flex; align-items: center; gap: 12px; text-align: left; }
+.chat-row small { display: block; color: #5e6761; margin-top: 4px; }
+.avatar { flex: 0 0 auto; display: inline-grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; color: white; font-weight: 700; }
+.chat-header { display: flex; align-items: center; gap: 8px; padding: 8px 12px; }
+.chat-header .avatar { width: 31px; height: 31px; }
+.chat-header .back { margin: 0; }
+.chat-header > span:nth-child(3) { flex: 1; }
+.call-action { padding: 5px; color: #fff; background: transparent; border: 0; min-width: 30px; }
+.conversation { background: #edece5; }
+.bubble { width: fit-content; overflow-wrap: anywhere; }
+.phone-form { display: flex; align-items: center; gap: 6px; padding: 8px; }
+.body > .phone-form { padding-inline: 0; }
+.phone-form input, .item input { flex: 1; min-width: 0; }
+.phone-form button, .btn { border: 0; background: #216648; color: white; }
+.note-title { display: grid; gap: 6px; padding-bottom: 12px; font-size: 13px; color: #515850; }
+.note-title input, .item input { background: #fcfbf7; border-color: #d9dbd1; }
+.item .mini { width: 35px; background: #fff; border: 1px solid #e4e2db; color: #783b31; }
+.fab { border: 0; padding: 0; }
+.search-home { text-align: center; padding-top: 75px; }
+.search-home h2 { color: #294c82; font-size: 38px; font-weight: 650; margin: 0 0 22px; }
+#status-caption { width: 100%; }
+@media (max-width: 650px) {
+  main { padding: 16px; gap: 16px; }
+  .left, .right { width: 100%; min-width: 0; }
+  .phone { margin: 0 auto; height: 600px; }
+  .chat { height: 200px; }
+}
+.bar .back { border: 0; background: transparent; color: inherit; padding: 0 5px; line-height: 1; vertical-align: -1px; }
+.note-row { display: flex; justify-content: space-between; width: 100%; border: 0; border-radius: 0; border-bottom: 1px solid #eee; background: white; text-align: left; }
+.note-row small { color: #59635a; }
+.delete-list { border: 0; color: #783b31; background: transparent; padding-left: 0; }
+.delete-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

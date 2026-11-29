@@ -29,13 +29,16 @@
     mode: 'learn',          // 'learn' = user taps; 'do' = routine steps move on by themselves
     screen: 'home',
     openListId: null,
-    editIndex: null,
     listNameFor: null,      // 'create' or 'rename': the next utterance is a list name
-    slot: null,             // { kind: 'contact' | 'message', intent, contact, message, kind } while one detail is missing
+    slot: null,             // The contact or message still needed for a WhatsApp action
     contact: null,          // WhatsApp chat currently open
     call: null,             // { contact, kind } while a call screen is open
     sent: CHATS.map(() => []),
     draft: '',
+    query: '',
+    photo: null,
+    caption: '',
+    postedStatus: null,
     task: null,
     expect: null,
     token: null,
@@ -78,6 +81,8 @@
     state.thread.updated = Date.now();
     saveThreads();
   }
+  state.sent = store.get('sahayak-messages', state.sent);
+  state.postedStatus = store.get('sahayak-status', null);
   state.notes = store.get('sahayak-notes', []);
 
   const saveNotes = () => store.set('sahayak-notes', state.notes);
@@ -86,7 +91,7 @@
 
   function matchList(title) {
     const q = (title || '').toLowerCase().trim();
-    if (!q) return findList(state.openListId);
+    if (!q) return findList(state.openListId ?? state.ctx.listId);
     let best = null;
     let score = 0;
     state.notes.forEach((n) => {
@@ -263,8 +268,8 @@
   // ---------- the interface text and the phone ----------
   const TILE_COLORS = ['#e76f51', '#2a9d8f', '#e9c46a', '#264653', '#8ab17d', '#b5838d'];
   const ICON = (id, emoji, label, color) =>
-    `<div class="icon" data-id="${id}"><span style="background:${color}">${emoji}</span>${label}</div>`;
-  const BTN = (id, label, cls = 'btn') => `<div class="${cls}" data-id="${id}">${label}</div>`;
+    `<button type="button" class="icon" data-id="${id}"><span style="background:${color}">${emoji}</span>${label}</button>`;
+  const BTN = (id, label, cls = 'btn', aria = '') => `<button type="button" class="${cls}" data-id="${id}" ${aria ? `aria-label="${aria}"` : ''}>${label}</button>`;
 
   function speak(text) {
     if (!text) return Promise.resolve();
@@ -367,12 +372,19 @@
       answerPending(t);
       return;
     }
+    if (state.listNameFor && /^(?:cancel|band karo|रद्द)[.!।]?$/i.test(text)) {
+      state.listNameFor = null;
+      speak(L(['Theek hai.', 'Okay, cancelled.']));
+      return;
+    }
     if (state.listNameFor) {
       const mode = state.listNameFor;
       state.listNameFor = null;
-      const name = (cleanText(text) || text).slice(0, 40);
+      const parts = text.match(/^(.*?)\s+(?:(?:me|mai|mein|में)\s+(.+?)\s+(?:add\s+(?:karo|kro|kar do)|jodo|जोड़ो)|(?:and\s+)?add\s+(.+))$/iu);
+      const name = (parts?.[1] || text).trim().slice(0, 40);
       if (mode === 'create') createList(name);
       else renameOpenList(name);
+      if (parts) speak(perform('add_items', { items: splitItems(parts[2] || parts[3]) }));
       return;
     }
     if (state.slot) {
@@ -402,12 +414,6 @@
         return;
       }
     }
-    if (state.editIndex !== null) {
-      const index = state.editIndex + 1;
-      state.editIndex = null;
-      speak(perform('edit_item', { index, text: splitItems(text).join(', ') || text }));
-      return;
-    }
     if (state.task) {
       if (state.task.steps[state.task.step]?.skippable && /skip|छोड़|chhod/.test(t)) {
         advance();
@@ -425,6 +431,22 @@
       return;
     }
 
+    const explicitIntent = contextualIntent(text);
+    if (explicitIntent === 'notes_add') {
+      const content = text.replace(/^(?:(?:please\s+)?add|जोड़ो|इसमें|इसमे|isme|usme)\s+/iu, '')
+        .replace(/\s+(?:add\s+(?:karo|kro|kar do)|जोड़ो|to (?:this|the|that) list)[.!।]?$/iu, '');
+      const items = splitItems(content);
+      if (items.length) {
+        if (state.screen !== 'note_edit' && findList(state.ctx.listId)) openList(state.ctx.listId);
+        speak(perform('add_items', { items }));
+      }
+      return;
+    }
+    if (explicitIntent) {
+      route(explicitIntent, text);
+      return;
+    }
+
     state.busy = true;
     let intent = null;
     try {
@@ -433,6 +455,24 @@
       state.busy = false;
     }
     route(intent, text);
+  }
+
+  // Prefer a clear action or a reply to the current task before classifying an isolated sentence.
+  function contextualIntent(text) {
+    if (/(?:\b(?:(?:video|voice)\s+call|call\s+(?:karo|kro|karna|lagao)|call\s+\w+)\b|कॉल)/iu.test(text)) return 'wa_call';
+    if (/(?:\b(?:text|message)\s+(?:karo|kro|karna|bhejo)|\b(?:bhejo|bhej do|likh do|send)\b|टेक्स्ट|मैसेज|भेजो|लिखो)/iu.test(text)) return 'wa_message';
+    if (/(?:\b(?:list|notes?)\b|लिस्ट|सूची)/iu.test(text)) {
+      if (/\b(?:create|new|make|banao|banani|nayi)\b|बनानी|बनाओ|नई/iu.test(text)) return 'notes_create';
+      if (/\b(?:open|kholo|dikhao)\b|खोलो|दिखाओ/iu.test(text)) return 'notes_open';
+      if (/\b(?:rename|naam)\b|नाम/iu.test(text)) return 'notes_rename';
+    }
+    if (state.screen === 'note_edit' && state.openListId) {
+      const noteCommand = keywordIntent(text.toLowerCase());
+      if (['notes_delete', 'notes_save', 'notes_rename', 'notes_open', 'search', 'wa_open', 'wa_status'].includes(noteCommand)) return noteCommand;
+      if (!/\b(?:call|whatsapp|search|open|cancel)\b|व्हाट्स|सर्च|रद्द/iu.test(text)) return 'notes_add';
+    }
+    if (findList(state.ctx.listId) && /^(?:add\b|इसमें\s)|\b(?:isme|usme)\b.*\badd\b/iu.test(text)) return 'notes_add';
+    return null;
   }
 
   function route(intent, text) {
@@ -496,7 +536,7 @@
         perform('save_list', {});
         return;
       case 'notes_open':
-        perform('open_list', { title: cleanText(text) });
+        perform('open_list', { title: /^(?:open (?:this|that|the) list|(?:ye|wahi|wo) list kholo|(?:यह|वही) लिस्ट खोलो)[.!।]?$/iu.test(text) ? '' : cleanText(text) });
         return;
       case 'wa_message':
         waFlow('wa_message', parseWa(text));
@@ -538,14 +578,16 @@
 
   function answerPending(t) {
     const p = state.pending;
+    if (/^(?:cancel|band karo|रद्द)[.!।]?$/iu.test(t) || /(^|\s)(nahi|nahin|nhi|no|नहीं|नही|नहि)(\s|$|[।!.])/.test(t)) {
+      state.pending = null;
+      state.draft = '';
+      render();
+      speak(L(['Theek hai.', 'Okay, cancelled.']));
+      return;
+    }
     if (/(^|\s)(haan|haa|han|ha|ji|yes|हाँ|हां|हा|जी|सही|ठीक|bhejo|karo)(\s|$|[।!.])/.test(t)) {
       state.pending = null;
       speak(runConfirmed(p));
-      return;
-    }
-    if (/(^|\s)(nahi|nahin|nhi|no|नहीं|नही|नहि)(\s|$|[।!.])/.test(t)) {
-      state.pending = null;
-      speak(L(['Theek hai, ye nahi karte.', 'Okay, I will not do that.']));
       return;
     }
     speak(L(['Haan ya Nahi bolein.', 'Please say Yes or No.']));
@@ -564,6 +606,8 @@
       case 'wa_message': {
         const c = p.data.contact;
         state.sent[c].push(p.data.message);
+        store.set('sahayak-messages', state.sent);
+        state.ctx.focus = 'chat';
         state.ctx.contact = c;
         state.ctx.lastMessage = p.data.message;
         state.contact = c;
@@ -716,12 +760,12 @@
     const m = text.match(new RegExp(`${cue}\\s*${verb}\\s*(?:ki\\s+|ye\\s+|कि\\s+|ये\\s+)?(.*)$`, 'i'));
     let message = m ? m[m.length - 1].replace(/\s*(?:bhej ?do|bhejo|kar do|karo|kro|karna hai|hai|भेज दो|कर दो|करो|है)\s*$/i, '').trim() : '';
     if (message.length < 2) message = '';
-    const named = findContact(text);
+    const named = findContact(m && m.index > 0 ? text.slice(0, m.index) : text);
     const contact = named !== null ? named : (PRONOUN.test(text) ? state.ctx.contact : null);
     // Repeat words ("phir se", "dobara", "wahi") are not the message itself.
     message = message.replace(/^(?:phir se|dobara|wahi|vahi)\s*/i, '').replace(/\s*(?:phir se|dobara|bhejo)$/i, '').trim();
     if (!message && /wahi|wohi|vahi|phir se|dobara|वही|फिर से/i.test(text)) message = state.ctx.lastMessage || '';
-    return { contact, kind: /video/i.test(text) ? 'video' : 'voice', message: message.slice(0, 200) };
+    return { contact, kind: /video|वीडियो/i.test(text) ? 'video' : /voice|वॉइस/i.test(text) ? 'voice' : (PRONOUN.test(text) ? state.ctx.lastCall : null) || 'voice', message: message.slice(0, 200) };
   }
 
   // Asks only for what is still missing, then continues the same flow.
@@ -743,6 +787,8 @@
       return;
     }
     if (intent === 'wa_message' && d.message) {
+      state.draft = d.message;
+      render();
       askConfirm('wa_message', { contact: d.contact, message: d.message });
       return;
     }
@@ -756,17 +802,19 @@
     speak(L(['List ka naam kya rakhein?', 'What should the list be called?']));
   }
 
-  function createList(title) {
+  function createList(title, announce = true) {
     const note = { id: newId(), title, items: [], updated: Date.now() };
     state.notes.push(note);
     saveNotes();
     openList(note.id);
-    speak(L([`${title} list khul gayi hai. Isme kya add karna hai?`, `${title} is open. What should I add?`]));
+    if (announce) speak(L([`${title} list khul gayi hai. Isme kya add karna hai?`, `${title} is open. What should I add?`]));
   }
 
   // Opens WhatsApp on one person's chat, for Sahayak's own message and call flows.
   function openChat(contact) {
+    state.openListId = null;
     state.contact = contact;
+    state.ctx.focus = 'chat';
     state.ctx.contact = contact;
     state.screen = 'wa_chat';
     state.draft = '';
@@ -775,16 +823,17 @@
 
   function openList(id) {
     state.openListId = id;
+    state.ctx.focus = 'list';
     state.ctx.listId = id;
-    state.editIndex = null;
+    saveThreads();
     state.screen = 'note_edit';
     render();
   }
 
   function closeList() {
+    state.listNameFor = null;
     saveNotes();
     state.openListId = null;
-    state.editIndex = null;
     state.screen = 'notes';
     render();
   }
@@ -797,7 +846,7 @@
         { screen: 'wa_chats', say: ['Upar wale Status tab par tap kijiye.', 'Tap the Status tab at the top.'], target: 'wa-status-tab', auto: true },
         { screen: 'wa_status', say: ['Ab camera wale icon par tap kijiye.', 'Now tap the camera icon.'], target: 'wa-add', auto: true },
         { screen: 'gallery', say: ['Ab wo picture chuniye jo aap lagana chahte hain.', 'Now choose the picture you want to post.'], target: null, auto: false, pick: true },
-        { screen: 'editor', say: ['Text ya edit chahiye? Nahi to Skip dabayein ya bolein.', 'Do you want to add text or edit? Otherwise tap Skip or say skip.'], target: 'editor-skip', auto: false, skippable: true },
+        { screen: 'editor', say: ['Caption likhiye ya aage badhiye.', 'Add a caption or continue.'], target: 'editor-skip', auto: false, skippable: true },
         { screen: 'post', say: ['Agar aap ye story lagana chahte hain, to is button ko dabayein.', 'If you want to post this story, tap this button.'], target: 'post-btn', auto: false },
       ];
     }
@@ -809,6 +858,7 @@
   }
 
   function startGuide(task) {
+    state.caption = '';
     state.task = { type: task.type, query: task.query || '', photo: null, steps: buildSteps(task), step: 0 };
     state.toast = '';
     runStep();
@@ -858,10 +908,11 @@
 
   function finish() {
     const type = state.task.type;
+    if (type === 'google') state.query = state.task.query;
     state.task = null;
     state.expect = null;
     state.token = null;
-    state.screen = 'home';
+    state.screen = type === 'wa' ? 'wa_status' : 'google_results';
     clearHighlight();
     state.toast = type === 'wa'
       ? L(['Story lag gayi hai (demo).', 'Story posted (demo).'])
@@ -873,7 +924,7 @@
   function guidedTap(id) {
     const s = state.expect;
     if (!s) return;
-    if (id === 'go-home') {
+    if (id === 'go-home' || id.startsWith('back-')) {
       speak(cancelTask());
       return;
     }
@@ -882,25 +933,33 @@
       advance();
       return;
     }
+    if (id === 'post-btn' && s.target === id) publishStatus(state.task.photo);
     if (s.target === id) advance();
   }
 
   // ---------- taps on the phone (silent: the user is doing it) ----------
-  // Going back: where each screen's arrow leads.
-  const BACK = { note_edit: 'go-notes', wa_chat: 'go-wa', wa_calls: 'go-wa', wa_call: 'go-chat' };
-
   function onTap(id) {
     if (state.task) {
       guidedTap(id);
       return;
     }
-    if (id.startsWith('back-')) {
+    if (id.startsWith('back-') || id === 'go-home') {
+      state.slot = null;
+      state.pending = null;
+      state.listNameFor = null;
+      showChoices([]);
+
       const to = id.slice(5);
       if (to === 'notes') state.screen = 'notes';
       else if (to === 'wa') state.screen = 'wa_chats';
       else if (to === 'chat') state.screen = 'wa_chat';
+      else if (to === 'status') state.screen = 'wa_status';
+      else if (to === 'gallery') state.screen = 'gallery';
+      else if (to === 'editor') state.screen = 'editor';
+      else if (to === 'google') state.screen = 'google';
       else state.screen = 'home';
-      if (to === 'notes') state.openListId = null;
+      state.openListId = null;
+      state.draft = '';
       render();
       return;
     }
@@ -918,9 +977,20 @@
       closeList();
       return;
     }
-    if (id.startsWith('edit-')) {
-      state.editIndex = Number(id.slice(5));
-      speak(L([`Item ${state.editIndex + 1} ki jagah naya text bolein ya type kijiye.`, `Say or type the new text for item ${state.editIndex + 1}.`]));
+    if (id === 'notes-delete') {
+      const confirm = screenEl.querySelector('#delete-list-confirm');
+      confirm.hidden = false;
+      confirm.querySelector('button').focus();
+      return;
+    }
+    if (id === 'notes-keep') {
+      screenEl.querySelector('#delete-list-confirm').hidden = true;
+      screenEl.querySelector('[data-id="notes-delete"]').focus();
+      return;
+    }
+    if (id === 'notes-delete-confirm') {
+      perform('delete_list', {});
+      saveThreads();
       return;
     }
     if (id.startsWith('del-')) {
@@ -931,8 +1001,7 @@
   }
 
   function freeTap(id) {
-    if (id === 'go-home') state.screen = 'home';
-    else if (id === 'app-wa') state.screen = 'wa_chats';
+    if (id === 'app-wa') state.screen = 'wa_chats';
     else if (id === 'wa-status-tab') state.screen = 'wa_status';
     else if (id === 'wa-calls-tab') state.screen = 'wa_calls';
     else if (id === 'wa-chats-tab') state.screen = 'wa_chats';
@@ -941,16 +1010,32 @@
       state.screen = 'notes';
       state.openListId = null;
     } else if (id === 'notes-new') {
-      startNewList();
-      return;
+      state.screen = 'note_new';
+    } else if (id === 'wa-add') {
+      state.photo = null;
+      state.caption = '';
+      state.screen = 'gallery';
+    } else if (id.startsWith('photo-')) {
+      state.photo = id;
+      state.screen = 'editor';
+    } else if (id === 'editor-skip') {
+      state.screen = 'post';
+    } else if (id === 'post-btn') {
+      publishStatus(state.photo);
+      state.screen = 'wa_status';
+    } else if (id === 'g-search') {
+      if (!state.query.trim()) return;
+      state.screen = 'google_results';
     } else if (id.startsWith('note-')) {
       openList(id.slice(5));
       return;
-    } else if (id.startsWith('chat-') && !id.startsWith('chat-call')) {
+    } else if (/^chat-\d+$/.test(id)) {
+      openChat(Number(id.slice(5)));
+      saveThreads();
+      return;
+    } else if (/^call-\d+$/.test(id)) {
       state.contact = Number(id.slice(5));
-      state.screen = 'wa_chat';
-    } else if (id.startsWith('call-')) {
-      state.call = { contact: Number(id.slice(5)), kind: 'voice' };
+      state.call = { contact: state.contact, kind: 'voice' };
       state.screen = 'wa_call';
     } else if (id === 'chat-call-voice' || id === 'chat-call-video') {
       state.call = { contact: state.contact, kind: id.endsWith('video') ? 'video' : 'voice' };
@@ -962,12 +1047,31 @@
       const text = state.draft.trim();
       if (text && state.contact !== null) {
         state.sent[state.contact].push(text);
+        store.set('sahayak-messages', state.sent);
+        state.ctx.focus = 'chat';
+        state.ctx.contact = state.contact;
+        state.ctx.lastMessage = text;
+        state.pending = null;
+        state.slot = null;
+        showChoices([]);
         state.draft = '';
       }
     } else {
       return;
     }
+    if (state.screen === 'wa_call') {
+      state.ctx.focus = 'chat';
+      state.ctx.contact = state.call.contact;
+      state.ctx.lastCall = state.call.kind;
+    }
+    saveThreads();
     render();
+  }
+
+  function publishStatus(photo) {
+    if (!photo) return;
+    state.postedStatus = { photo, caption: state.caption };
+    store.set('sahayak-status', state.postedStatus);
   }
 
   // ---------- highlighting ----------
@@ -984,19 +1088,20 @@
   const ICON_UI = (id, emoji, label, color) => ICON(id, emoji, label, color);
 
   function render() {
-    const task = state.task || { query: '', photo: null };
+    const task = state.task || { query: state.query, photo: state.photo };
     const photoIdx = task.photo ? Number(task.photo.split('-')[1]) - 1 : 0;
     const photoColor = TILE_COLORS[photoIdx] || TILE_COLORS[0];
 
+    const avatar = (c, i) => `<span class="avatar" style="background:${TILE_COLORS[i]}">${esc(c.name[0])}</span>`;
     const chatRows = CHATS.map((c, i) => {
       const last = state.sent[i].length ? state.sent[i][state.sent[i].length - 1] : c.msgs[0];
-      return `<div class="row" data-id="chat-${i}"><b>${esc(c.name)}</b><br><small>${esc(last)}</small></div>`;
+      return `<button type="button" class="row chat-row" data-id="chat-${i}">${avatar(c, i)}<span><b>${esc(c.name)}</b><small>${esc(last)}</small></span></button>`;
     }).join('');
 
     const screens = {
       home: () => `
         <div class="home">
-          <div class="time">10:24</div>
+          <div class="time">${esc(new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(new Date()))}</div>
           <div class="grid">
             ${ICON_UI('app-wa', '💬', 'WhatsApp', '#25d366')}
             ${ICON_UI('app-notes', '📝', 'Notes', '#f5b400')}
@@ -1005,13 +1110,13 @@
         </div>`,
       wa_chats: () => `
         <div class="app">
-          <div class="bar green"><span class="back" data-id="back-home">‹</span>WhatsApp</div>
+          <div class="bar green">${BTN('back-home', '‹', 'back', 'Back')}WhatsApp</div>
           <div class="tabs"><span class="tab" data-id="wa-chats-tab">Chats</span>${BTN('wa-status-tab', 'Status', 'tab')}<span class="tab" data-id="wa-calls-tab">Calls</span></div>
           ${chatRows}
         </div>`,
       wa_calls: () => `
         <div class="app">
-          <div class="bar green"><span class="back" data-id="back-wa">‹</span>Calls</div>
+          <div class="bar green">${BTN('back-wa', '‹', 'back', 'Back')}Calls</div>
           ${CHATS.map((c, i) => `<div class="row" data-id="call-${i}"><b>${esc(c.name)}</b><br><small>📞 ${L(['Call karein', 'Call'])}</small></div>`).join('')}
         </div>`,
       wa_chat: () => {
@@ -1019,14 +1124,16 @@
         const bubbles = [...c.msgs.map((m) => ({ m, mine: false })), ...(state.sent[state.contact] || []).map((m) => ({ m, mine: true }))];
         return `
         <div class="app">
-          <div class="bar green"><span class="back" data-id="back-wa">‹</span>${esc(c.name)}</div>
-          <div class="body">
+          <div class="bar green chat-header">${BTN('back-wa', '‹', 'back', 'Back')}${avatar(c, state.contact ?? 0)}<span>${esc(c.name)}</span>
+            ${BTN('chat-call-voice', '☎', 'call-action', 'Voice call')}
+            ${BTN('chat-call-video', '▣', 'call-action', 'Video call')}
+          </div>
+          <div class="body conversation">
             ${bubbles.map((b) => `<div class="bubble ${b.mine ? 'mine' : ''}">${esc(b.m)}</div>`).join('')}
           </div>
-          <div style="display:flex;gap:6px;padding:6px;">
-            ${BTN('chat-call-voice', '📞', 'btn ghost')}
-            ${BTN('chat-call-video', '🎥', 'btn ghost')}
-            <div class="btn ghost" style="flex:1;text-align:left;min-height:28px;">${state.draft ? esc(state.draft) : '<small>' + L(['Message yahan dikhega', 'The message will show here']) + '</small>'}</div>
+          <div class="phone-form">
+            <input id="chat-draft" aria-label="Message" placeholder="Message" maxlength="200" value="${esc(state.draft)}">
+            ${BTN('chat-send', 'Send')}
           </div>
         </div>`;
       },
@@ -1034,7 +1141,7 @@
         const call = state.call || { contact: 0, kind: 'voice' };
         return `
         <div class="app">
-          <div class="bar green"><span class="back" data-id="back-chat">‹</span>${esc(CHATS[call.contact].name)}</div>
+          <div class="bar green">${BTN('back-chat', '‹', 'back', 'Back')}${esc(CHATS[call.contact].name)}</div>
           <div class="body" style="text-align:center;padding-top:40px;">
             <div style="font-size:40px;">${call.kind === 'video' ? '🎥' : '📞'}</div>
             <p>${call.kind === 'video' ? L(['Video call', 'Video call']) : L(['Voice call', 'Voice call'])}</p>
@@ -1044,16 +1151,17 @@
       },
       wa_status: () => `
         <div class="app">
-          <div class="bar green"><span class="back" data-id="back-wa">‹</span>Status</div>
+          <div class="bar green">${BTN('back-wa', '‹', 'back', 'Back')}Status</div>
           <div class="row" style="display:flex;align-items:center;gap:12px;">
             <div>${L(['Meri status', 'My status'])}<br><small>${L(['Status add karein', 'Add a status'])}</small></div>
             <div style="margin-left:auto">${BTN('wa-add', '📷')}</div>
           </div>
           <div class="row"><small>${L(['Haal ke updates', 'Recent updates'])}</small></div>
+          ${state.postedStatus ? `<div class="row"><b>My status</b><p>${esc(state.postedStatus.caption || 'Photo ' + state.postedStatus.photo.split('-')[1])}</p></div>` : ''}
         </div>`,
       gallery: () => `
         <div class="app">
-          <div class="bar">${L(['Gallery', 'Gallery'])}</div>
+          <div class="bar">${BTN('back-status', '‹', 'back', 'Back')}Gallery</div>
           <div class="body">
             <div class="tile-grid">
               ${[1, 2, 3, 4, 5, 6].map((n) => `<div class="tile" data-id="photo-${n}" style="background:${TILE_COLORS[n - 1]}">Photo ${n}</div>`).join('')}
@@ -1062,66 +1170,84 @@
         </div>`,
       editor: () => `
         <div class="app">
-          <div class="bar green">Status</div>
+          <div class="bar green">${BTN('back-gallery', '‹', 'back', 'Back')}Status</div>
           <div class="body">
             <div class="preview" style="background:${photoColor}"></div>
-            <div style="display:flex;gap:8px;">
-              ${BTN('editor-text', 'Text', 'btn ghost')}
-              ${BTN('editor-edit', 'Edit', 'btn ghost')}
-              ${BTN('editor-skip', 'Skip')}
+            <input id="status-caption" aria-label="Caption" placeholder="Add a caption" maxlength="120" value="${esc(state.caption)}">
+            <div class="phone-form">
+              ${BTN('editor-skip', state.task ? 'Continue / Skip' : 'Next')}
             </div>
           </div>
         </div>`,
       post: () => `
         <div class="app">
-          <div class="bar green">${L(['Naya status', 'New status'])}</div>
+          <div class="bar green">${BTN('back-editor', '‹', 'back', 'Back')}${L(['Naya status', 'New status'])}</div>
           <div class="body">
             <div class="preview" style="background:${photoColor}"></div>
+            <p>${esc(state.caption)}</p>
             ${BTN('post-btn', L(['Status lagayein', 'Post status']), 'btn wide')}
           </div>
         </div>`,
       google: () => `
         <div class="app">
-          <div class="bar blue"><span class="back" data-id="back-home">‹</span>Google</div>
-          <div class="body">
-            <div class="g">${esc(task.query)}</div>
+          <div class="bar search-bar">${BTN('back-home', '‹', 'back', 'Back')}Search</div>
+          <div class="body search-home"><h2>Google</h2>
+            <input class="g" id="google-query" aria-label="Search query" placeholder="Search" maxlength="120" value="${esc(task.query)}">
             ${BTN('g-search', L(['Khojiye', 'Search']), 'btn')}
           </div>
         </div>`,
       google_results: () => `
         <div class="app">
-          <div class="bar blue"><span class="back" data-id="back-home">‹</span>Google</div>
+          <div class="bar search-bar">${BTN('back-google', '‹', 'back', 'Back')}Search</div>
           <div class="body results">
             <small>${L(['Demo natije', 'Demo results'])} "${esc(task.query)}"</small>
-            <div>${L(['Natija 1', 'Result 1'])}</div><div>${L(['Natija 2', 'Result 2'])}</div><div>${L(['Natija 3', 'Result 3'])}</div>
+            <div><a href="https://www.google.com/search?q=${encodeURIComponent(task.query)}" target="_blank" rel="noopener noreferrer">Open results on Google ↗</a></div>
           </div>
         </div>`,
       notes: () => `
         <div class="app">
-          <div class="bar yellow"><span class="back" data-id="back-home">‹</span>Notes</div>
+          <div class="bar yellow">${BTN('back-home', '‹', 'back', 'Back')}Notes</div>
           <div class="body">
             ${state.notes.length
-              ? state.notes.map((n) => `<div class="row" data-id="note-${n.id}"><b>${esc(n.title)}</b><br><small>${n.items.length} ${L(['items', 'items'])}</small></div>`).join('')
+              ? state.notes.map((n) => `<button type="button" class="row note-row" data-id="note-${n.id}"><b>${esc(n.title)}</b><small>${n.items.length} items</small></button>`).join('')
               : `<small>${L(['Abhi koi list nahi.', 'No lists yet.'])}</small>`}
           </div>
-          <div class="fab" data-id="notes-new">+</div>
+          ${BTN('notes-new', '+', 'fab', 'New list')}
+        </div>`,
+      note_new: () => `
+        <div class="app">
+          <div class="bar yellow">${BTN('back-notes', '‹', 'back', 'Back')}New list</div>
+          <form class="phone-form" data-form="create-list">
+            <input name="title" aria-label="List name" placeholder="List name" maxlength="40" required>
+            <button type="submit">Create</button>
+          </form>
         </div>`,
       note_edit: () => {
         const note = findList(state.openListId) || { title: '', items: [] };
         const items = note.items.length
           ? note.items.map((it, i) => `
               <div class="item">
-                <span>${i + 1}. ${esc(it)}</span>
-                <span class="mini" data-id="edit-${i}">✏️</span>
-                <span class="mini" data-id="del-${i}">🗑</span>
+                <input id="item-${i}" data-item="${i}" aria-label="Item ${i + 1}" value="${esc(it)}" maxlength="60">
+                ${BTN('del-' + i, '×', 'mini', 'Delete item ' + (i + 1))}
               </div>`).join('')
           : `<small>${L(['Abhi koi item nahi.', 'No items yet.'])}</small>`;
         return `
           <div class="app">
-            <div class="bar yellow"><span class="back" data-id="back-notes">‹</span>${esc(note.title)}</div>
+            <div class="bar yellow">${BTN('back-notes', '‹', 'back', 'Back')}Notes</div>
             <div class="body">
+              <label class="note-title">List name <input id="note-title" value="${esc(note.title)}" maxlength="40"></label>
               ${items}
+              <form class="phone-form" data-form="add-item">
+                <input name="item" aria-label="New item" placeholder="New item" maxlength="60" required>
+                <button type="submit">Add</button>
+              </form>
               ${BTN('notes-save', L(['Save karein', 'Save']), 'btn wide')}
+              ${BTN('notes-delete', L(['List hatayein', 'Delete list']), 'delete-list')}
+              <div id="delete-list-confirm" class="delete-confirm" hidden>
+                <span>${L(['List hata dein?', 'Delete this list?'])}</span>
+                ${BTN('notes-keep', L(['Rakhein', 'Keep']), 'btn ghost')}
+                ${BTN('notes-delete-confirm', L(['Hatayein', 'Delete']))}
+              </div>
             </div>
           </div>`;
       },
@@ -1130,6 +1256,8 @@
     const draw = screens[state.screen] || screens.home;
     const toast = state.toast && state.screen === 'home' ? `<div class="toast">${esc(state.toast)}</div>` : '';
     screenEl.innerHTML = draw() + toast;
+    const conversation = screenEl.querySelector('.conversation');
+    if (conversation) conversation.scrollTop = conversation.scrollHeight;
   }
 
   // ---------- wiring ----------
@@ -1140,6 +1268,50 @@
 
   screenEl.addEventListener('input', (e) => {
     if (e.target.id === 'chat-draft') state.draft = e.target.value;
+    if (e.target.id === 'status-caption') state.caption = e.target.value;
+    if (e.target.id === 'google-query') {
+      if (state.task?.type === 'google') state.task.query = e.target.value;
+      else state.query = e.target.value;
+    }
+  });
+
+  screenEl.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter') return;
+    if (e.target.id === 'chat-draft') onTap('chat-send');
+    if (e.target.id === 'google-query') onTap('g-search');
+    if (e.target.matches('[data-item], #note-title')) e.target.blur();
+  });
+
+  screenEl.addEventListener('change', (e) => {
+    const note = findList(state.openListId);
+    if (!note) return;
+    const input = e.target;
+    const text = input.value.trim();
+    if (input.id === 'note-title') {
+      if (text) note.title = text;
+      input.value = note.title;
+    } else if (input.dataset.item !== undefined) {
+      const i = Number(input.dataset.item);
+      if (text) note.items[i] = text;
+      input.value = note.items[i];
+    } else return;
+    touch(note);
+  });
+
+  screenEl.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const form = e.target;
+    const data = new FormData(form);
+    if (form.dataset.form === 'create-list') {
+      const title = String(data.get('title')).trim();
+      if (title) createList(title, false);
+    } else if (form.dataset.form === 'add-item') {
+      const item = String(data.get('item')).trim();
+      if (item) {
+        perform('add_items', { items: [item] });
+        screenEl.querySelector('[name="item"]')?.focus();
+      }
+    }
   });
 
   $('lang').addEventListener('change', (e) => {
@@ -1175,6 +1347,9 @@
   function continueThread(th) {
     state.thread = th;
     state.ctx = th.ctx || { contact: null, listId: null, lastMessage: '', lastCall: null };
+    if (state.ctx.focus === 'chat' && CHATS[state.ctx.contact]) openChat(state.ctx.contact);
+    else if (findList(state.ctx.listId)) openList(state.ctx.listId);
+    else if (CHATS[state.ctx.contact]) openChat(state.ctx.contact);
     th.turns.slice(-8).forEach((t) => addMsg(t.role === 'user' ? 'user' : 'bot', t.text));
     speak(L(['Pichli baat jaari hai. Aage kya karein?', 'Continuing the last conversation. What next?']));
   }
