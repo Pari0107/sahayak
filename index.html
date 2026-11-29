@@ -35,9 +35,11 @@
         <div id="choices" class="choices"></div>
 
         <form id="typeForm" class="typeForm">
-          <input id="typed" type="text" autocomplete="off" data-i18n-ph="placeholder" placeholder="Yahan type kijiye ya mic dabayein">
-          <button type="submit" data-i18n="send">Bhejein</button>
-          <button type="button" id="mic" class="mic" data-i18n-aria="micLabel" aria-label="Bolne ke liye mic dabayein">🎤</button>
+          <button type="button" id="mic" class="mic"><span aria-hidden="true">🎤</span> <span data-i18n="speak">Boliye</span></button>
+          <div class="text-entry">
+            <input id="typed" type="text" autocomplete="off" data-i18n-ph="placeholder" aria-label="Type a command" placeholder="Yahan likhiye">
+            <button type="submit" data-i18n="send">Bhejein</button>
+          </div>
         </form>
         <div id="status" class="status"></div>
       </div>

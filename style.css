@@ -44,10 +44,12 @@ select, input, button { font: inherit; padding: 10px; border-radius: 8px; border
 .choices { display: flex; gap: 8px; flex-wrap: wrap; }
 .choices button { background: #4b2aad; color: #fff; border: none; }
 
-.typeForm { display: flex; gap: 8px; }
+.typeForm { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.text-entry { display: flex; gap: 4px; min-width: 0; }
 .typeForm input { flex: 1; }
 .typeForm button { background: #4b2aad; color: #fff; border: none; }
-.mic { font-size: 20px; }
+.typeForm .mic { font-size: 17px; font-weight: 650; min-height: 46px; }
+.typeForm .text-entry button { background: #fff; color: #244d3a; border: 1px solid #bec9c1; padding-inline: 7px; }
 
 .status { font-size: 13px; color: #555; min-height: 18px; }
 
