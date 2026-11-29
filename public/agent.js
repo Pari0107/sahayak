@@ -32,6 +32,8 @@
     screen: 'home',
     openListId: null,
     listCorrection: null,
+    listSelection: null,
+    afterListCreation: null,
     listNameFor: null,      // 'create' or 'rename': the next utterance is a list name
     slot: null,             // The contact or message still needed for a WhatsApp action
     contact: null,          // WhatsApp chat currently open
@@ -106,6 +108,8 @@
       if (s > score) {
         score = s;
         best = n;
+      } else if (s === score) {
+        best = null;
       }
     });
     return best;
@@ -120,7 +124,8 @@
     optEnglish: ['English', 'English'],
     modeLearn: ['Learning mode (aap khud dabayenge)', 'Learning mode (you tap)'],
     modeDo: ['Do-it-for-me mode', 'Do-it-for-me mode'],
-    placeholder: ['Yahan type kijiye ya mic dabayein', 'Type here or press the mic'],
+    placeholder: ['Yahan likhiye', 'Type here'],
+    speak: ['Boliye', 'Speak'],
     send: ['Bhejein', 'Send'],
     micLabel: ['Bolne ke liye mic dabayein', 'Press to speak'],
     choiceWa: ['WhatsApp', 'WhatsApp'],
@@ -389,8 +394,28 @@
       answerPending(t);
       return;
     }
+    if (state.listSelection) {
+      const { action, onNew } = state.listSelection;
+      if (/^(?:cancel|no|nahi|band karo|रद्द|नहीं)[.!?।]?$/iu.test(text)) {
+        state.listSelection = null;
+        speak(L(['Theek hai.', 'Okay, cancelled.']));
+      } else if (/^(?:new(?: list)?|nayi list|नई लिस्ट|नई सूची)[.!?।]?$/iu.test(text)) {
+        state.listSelection = null;
+        startNewList(onNew);
+      } else if (namedListCreation(text) || isNotesOpenRequest(text) || isListDeletion(text)) {
+        state.listSelection = null;
+        const intent = namedListCreation(text) ? 'notes_create' : (isListDeletion(text) ? 'notes_delete' : 'notes_open');
+        route(intent, text);
+      } else {
+        const note = matchList(text.replace(/[.!?।]+$/, '').trim());
+        if (note) selectList(note, action);
+        else chooseList(action, onNew, text);
+      }
+      return;
+    }
     if (state.listNameFor && /^(?:cancel|band karo|रद्द)[.!।]?$/i.test(text)) {
       state.listNameFor = null;
+      state.afterListCreation = null;
       speak(L(['Theek hai.', 'Okay, cancelled.']));
       return;
     }
@@ -482,12 +507,13 @@
 
     const explicitIntent = contextualIntent(text);
     if (explicitIntent === 'notes_add') {
-      const content = text.replace(/^(?:(?:please\s+)?add|जोड़ो|इसमें|इसमे|isme|usme)\s+/iu, '')
+      const namedAddition = text.match(/^(?:please\s+)?add\s+(.+?)\s+to\s+(?:the\s+)?(.+?)\s+(?:list|checklist)[.!?।]?$/iu);
+      const title = namedAddition?.[2] || '';
+      const content = namedAddition?.[1] || text.replace(/^(?:(?:please\s+)?add|जोड़ो|इसमें|इसमे|isme|usme)\s+/iu, '')
         .replace(/\s+(?:add\s+(?:karo|kro|kar do)|जोड़ो|to (?:this|the|that) list)[.!।]?$/iu, '');
       const items = splitItems(content);
       if (items.length) {
-        if (state.screen !== 'note_edit' && findList(state.ctx.listId)) openList(state.ctx.listId);
-        speak(perform('add_items', { items }));
+        withList(title, () => speak(perform('add_items', { items })), { useRecent: true, onNew: () => speak(perform('add_items', { items })) });
       }
       return;
     }
@@ -506,9 +532,17 @@
     route(intent, text);
   }
 
+  function namedListDeletion(text) {
+    const command = text.trim().replace(/[.!?।]+$/, '');
+    const match = command.match(/^(.+?)\s+(?:list|checklist|लिस्ट|सूची)(?:\s+(?:ko|को))?\s+(?:delete(?:\s+(?:kar\s*do|karo|kro))?|hata\s*do|hatao|हटा दो|डिलीट करो)$/iu)
+      || command.match(/^(?:delete|remove)\s+(?:the\s+)?(.+?)\s+(?:list|checklist)$/iu);
+    const title = match?.[1].trim();
+    return title && !/^(?:this|the|whole|entire|yeh?|is|poori|puri|इस|यह|ये|पूरी)$/iu.test(title) ? title : null;
+  }
+
   function isListDeletion(text) {
     const command = text.trim().replace(/[.!?।]+$/, '');
-    return /^(?:please )?(?:(?:delete|remove) (?:this |the |entire |whole )*(?:list|checklist)|(?:yeh? |is |poori |puri )*(?:list|checklist)(?: ko)? (?:delete|hata)(?: karni hai| kar do| karo| kro| do)?|(?:ये |यह |इस |पूरी )*(?:लिस्ट|सूची)(?: को)? (?:हटा दो|हटाओ|डिलीट करो|डिलीट कर दो))(?: please)?$/iu.test(command);
+    return namedListDeletion(text) !== null || /^(?:please )?(?:(?:delete|remove) (?:this |the |entire |whole )*(?:list|checklist)|(?:yeh? |is |poori |puri )*(?:list|checklist)(?: ko)? (?:delete|hata)(?: karni hai| kar do| kardo| karo| kro| do)?|(?:ये |यह |इस |पूरी )*(?:लिस्ट|सूची)(?: को)? (?:हटा दो|हटाओ|डिलीट करो|डिलीट कर दो))(?: please)?$/iu.test(command);
   }
 
   function handleListCorrection(text) {
@@ -623,7 +657,7 @@
       if (['notes_delete', 'notes_save', 'notes_rename', 'notes_open', 'search', 'wa_open', 'wa_status'].includes(noteCommand)) return noteCommand;
       if (!/\b(?:call|whatsapp|search|open|cancel)\b|व्हाट्स|सर्च|रद्द/iu.test(text)) return 'notes_add';
     }
-    if (findList(state.ctx.listId) && /^(?:add\b|इसमें\s)|\b(?:isme|usme)\b.*\badd\b/iu.test(text)) return 'notes_add';
+    if (/^(?:add\b|इसमें\s)|\b(?:isme|usme)\b.*\badd\b/iu.test(text)) return 'notes_add';
     return null;
   }
 
@@ -665,28 +699,21 @@
         return;
       case 'notes_rename': {
         const name = extractName(text);
-        if (!state.openListId) {
-          speak(L(['Pehle koi list kholiye.', 'Please open a list first.']));
-          return;
-        }
-        if (!name) {
-          state.listNameFor = 'rename';
-          speak(L(['Naya naam kya rakhein?', 'What should the new name be?']));
-          return;
-        }
-        renameOpenList(name);
+        withList('', () => {
+          if (name) renameOpenList(name);
+          else {
+            state.listNameFor = 'rename';
+            speak(L(['Naya naam kya rakhein?', 'What should the new name be?']));
+          }
+        }, { useRecent: true });
         return;
       }
       case 'notes_delete':
         if (!isListDeletion(text)) {
-          speak(L(['Kisi item ko hatane ke liye uska naam boliye.', 'To remove an item, say its name.']));
+          chooseList((note) => speak(L([`${note.title} khul gayi hai.`, `${note.title} is open.`])));
           return;
         }
-        if (!state.openListId) {
-          speak(L(['Kaunsi list delete karni hai? Pehle list kholiye.', 'Which list should I delete? Please open it first.']));
-          return;
-        }
-        askConfirm('notes_delete', { listId: state.openListId });
+        withList(namedListDeletion(text) || '', (note) => askConfirm('notes_delete', { listId: note.id }));
         return;
       case 'notes_save':
         perform('save_list', {});
@@ -729,7 +756,8 @@
       const who = CHATS[d.contact].name;
       return L([`${who} ko ${d.kind === 'video' ? 'video' : 'voice'} call karun? Haan ya Nahi bolein.`, `Make a ${d.kind} call to ${who}? Say Yes or No.`]);
     }
-    return L(['Ye list delete karni hai? Haan ya Nahi bolein.', 'Delete this list? Say Yes or No.']);
+    const title = findList(d.listId)?.title;
+    return L([`“${title}” list delete karni hai? Haan ya Nahi bolein.`, `Delete “${title}”? Say Yes or No.`]);
   }
 
   function answerPending(t) {
@@ -821,24 +849,12 @@
         if (a.title) createList(a.title);
         else startNewList();
         return '';
-      case 'open_list': {
-        const note = matchList(a.title);
-        if (!note) {
-          state.screen = 'notes';
-          state.openListId = null;
-          render();
-          if (!state.notes.length) return L(['Abhi koi saved list nahi hai.', 'There are no saved lists yet.']);
-          showChoices(state.notes.slice(-4).reverse().map((n) => ({ label: n.title, onClick: () => openList(n.id) })));
-          return a.title
-            ? L(['Ye list nahi mili. In mein se chuniye.', 'I could not find that list. Please choose one of these.'])
-            : L(['Kaunsi list kholni hai?', 'Which list would you like to open?']);
-        }
-        openList(note.id);
-        return L([`${note.title} khul gayi hai.`, `${note.title} is open.`]);
-      }
+      case 'open_list':
+        withList(a.title, (note) => speak(L([`${note.title} khul gayi hai.`, `${note.title} is open.`])), { useRecent: true });
+        return '';
       case 'add_items': {
         const note = findList(state.openListId);
-        if (!note) return L(['Pehle list kholiye.', 'Please open a list first.']);
+        if (!note) return '';
         note.items.push(...a.items);
         note.items = note.items.slice(0, MAX_ITEMS);
         touch(note);
@@ -877,7 +893,6 @@
   function renameOpenList(name) {
     const note = findList(state.openListId);
     if (!note) {
-      speak(L(['Pehle koi list kholiye.', 'Please open a list first.']));
       return;
     }
     note.title = name.slice(0, 40);
@@ -970,8 +985,42 @@
     speak(L([`${CHATS[d.contact].name} ki chat khul gayi. Kya text karna hai?`, `${CHATS[d.contact].name}'s chat is open. What should I write?`]));
   }
 
+  function selectList(note, action) {
+    if (!findList(note.id)) return;
+    state.listSelection = null;
+    showChoices([]);
+    openList(note.id);
+    action(note);
+  }
+
+  function chooseList(action, onNew = null, title = '') {
+    state.listSelection = { action, onNew };
+    state.openListId = null;
+    state.screen = 'notes';
+    render();
+    speak(title
+      ? L([`“${title}” list pakki nahi mili. Kaunsi list kholein?`, `I couldn't identify “${title}”. Which list should I open?`])
+      : L(['Kaunsi list kholein? Naam boliye ya neeche chuniye.', 'Which list should I open? Say its name or choose below.']));
+    showChoices([
+      ...state.notes.slice(-5).reverse().map((note) => ({ label: note.title, onClick: () => selectList(note, action) })),
+      { label: L(['Nayi list', 'New list']), onClick: () => {
+        state.listSelection = null;
+        startNewList(onNew);
+      } },
+    ]);
+  }
+
+  function withList(title, action, { useRecent = false, onNew = null } = {}) {
+    const note = title
+      ? matchList(title)
+      : findList(state.openListId) || (useRecent && findList(state.ctx.listId)) || (state.notes.length === 1 && state.notes[0]);
+    if (note) selectList(note, action);
+    else chooseList(action, onNew, title);
+  }
+
   // A new list is only created once it has a name: ask first, then open it.
-  function startNewList() {
+  function startNewList(afterCreation = null) {
+    state.afterListCreation = afterCreation;
     state.listNameFor = 'create';
     speak(L(['List ka naam kya rakhein?', 'What should the list be called?']));
   }
@@ -980,8 +1029,11 @@
     const note = { id: newId(), title: title.slice(0, 40), items: [], updated: Date.now() };
     state.notes.push(note);
     saveNotes();
+    const afterCreation = state.afterListCreation;
+    state.afterListCreation = null;
     openList(note.id);
     if (announce) speak(L([`${title} list khul gayi hai. Isme kya add karna hai?`, `${title} is open. What should I add?`]));
+    if (afterCreation) afterCreation();
   }
 
   // Opens WhatsApp on one person's chat, for Sahayak's own message and call flows.
@@ -1006,6 +1058,8 @@
 
   function closeList() {
     state.listCorrection = null;
+    state.listSelection = null;
+    state.afterListCreation = null;
     showChoices([]);
     state.listNameFor = null;
     saveNotes();
@@ -1123,6 +1177,8 @@
       state.slot = null;
       state.pending = null;
       state.listCorrection = null;
+      state.listSelection = null;
+      state.afterListCreation = null;
       state.listNameFor = null;
       showChoices([]);
 
@@ -1187,6 +1243,13 @@
       state.screen = 'notes';
       state.openListId = null;
     } else if (id === 'notes-new') {
+      if (state.listSelection) {
+        const { onNew } = state.listSelection;
+        state.listSelection = null;
+        showChoices([]);
+        startNewList(onNew);
+        return;
+      }
       state.screen = 'note_new';
     } else if (id === 'wa-add') {
       state.photo = null;
@@ -1204,7 +1267,9 @@
       if (!state.query.trim()) return;
       state.screen = 'google_results';
     } else if (id.startsWith('note-')) {
-      openList(id.slice(5));
+      const note = findList(id.slice(5));
+      if (state.listSelection && note) selectList(note, state.listSelection.action);
+      else openList(id.slice(5));
       return;
     } else if (/^chat-\d+$/.test(id)) {
       openChat(Number(id.slice(5)));
