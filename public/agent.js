@@ -404,6 +404,15 @@
       setMode(state.mode === 'learn' ? 'do' : 'learn');
       return;
     }
+    if (!state.task && state.slot?.kind !== 'message' && isStatusRequest(text)) {
+      state.pending = null;
+      state.slot = null;
+      state.listSelection = null;
+      state.listNameFor = null;
+      state.afterListCreation = null;
+      route('wa_status', text);
+      return;
+    }
     if (state.pending) {
       answerPending(t);
       return;
@@ -469,9 +478,7 @@
       if (s.kind === 'message') {
         state.slot = null;
         const message = text.slice(0, 200);
-        state.draft = message;
-        render();
-        askConfirm('wa_message', { contact: s.contact, message });
+        prepareMessage(s.contact, message);
         return;
       }
     }
@@ -647,13 +654,18 @@
 
   const SEND_SUFFIX = /(?:\s|^)(?:bhej(?:na hai|o| do| dijiye)|भेज(?:ना है|ना|ो| दो| दीजिए))[.!?।]?$/iu;
 
+  function isStatusRequest(text) {
+    const status = /(?:\bstatus\b|स्टेटस|स्टेटस्स)/iu.test(text);
+    const post = /\b(?:photo|pic(?:ture)?|selfie|image|tasveer|post|upload|share|laga(?:na|ne|o| do| dijiye|ni)|daal(?:na|o| do)?|chadha)\b|फोटो|तस्वीर|लगाना|लगानी|लगाओ|लगाइए|डाल|पोस्ट/iu.test(text);
+    return (status && post) || /(?:\bwhats\s*app\b|व्हाट्सऐप|व्हाट्सएप).*\bstory\b/iu.test(text);
+  }
+
   // Route explicit commands before similarity matching or treating a reply as a list item.
   function contextualIntent(text) {
     if (/^(?:(?:can|could|would) you\s+|please\s+)?(?:search|look\s+(?:up|for|online)|find)\b/iu.test(text)) return 'search';
     if (isListDeletion(text)) return 'notes_delete';
     if (/^(?:cancel|ruk jao|band karo|रुक जाओ|रद्द)[.!?।]?$/iu.test(text)) return 'cancel';
-    if (/(?:\bstatus\b|स्टेटस)/iu.test(text) && /\b(?:photo|pic(?:ture)?|selfie|image|tasveer|post|share|lagao|lagani|daal|chadha)\b|फोटो|तस्वीर|लगानी|डाल/iu.test(text)
-        || /\bwhats\s*app\b.*\bstory\b/iu.test(text)) return 'wa_status';
+    if (isStatusRequest(text)) return 'wa_status';
     if (SEND_SUFFIX.test(text) && /\s(?:ko|को)\s+/iu.test(text)) return 'wa_message';
     if (/^(?:text|message|send)\s+|\b(?:text|message)\s+(?:karo|kro|karna|bhejo)|\b(?:bhejo|bhej do|likh do|send)\b|टेक्स्ट|मैसेज|मेसेज|भेजो|लिखो/iu.test(text)
         || /\bse bolna\b/iu.test(text) && findContact(text.split(/\bse bolna\b/iu)[0]) !== null) return 'wa_message';
@@ -853,8 +865,12 @@
   function setMode(m) {
     state.mode = m;
     $('mode').value = m;
+    if (state.task) {
+      runStep();
+      return;
+    }
     speak(m === 'do'
-      ? L(['Do-it-for-me mode on. Main routine kaam khud karunga, lekin final button aap hi dabayenge.', 'Do-it-for-me mode is on. I will do routine steps, but you will always press the final button.'])
+      ? L(['Do-it-for-me mode on. Main routine kaam khud karunga, lekin aakhri faisla aapka hoga.', 'Do-it-for-me mode is on. I will do routine steps, and you make the final decision.'])
       : L(['Learning mode on. Main button dikhaunga, aap khud dabayenge.', 'Learning mode is on. I will show the button, and you tap it.']));
   }
 
@@ -994,19 +1010,48 @@
       showChoices(CHATS.map((ch) => ({ label: ch.name, onClick: () => handleText(ch.name) })));
       return;
     }
-    openChat(d.contact);
+    if (state.mode === 'learn' && !(state.screen === 'wa_chat' && state.contact === d.contact)) {
+      const steps = [];
+      if (state.screen !== 'wa_chats') {
+        steps.push({ screen: 'home', say: ['WhatsApp kholiye.', 'Open WhatsApp.'], target: 'app-wa', auto: true });
+      }
+      steps.push({
+        screen: 'wa_chats',
+        say: [`${CHATS[d.contact].name} ki chat par tap kijiye.`, `Tap the chat for ${CHATS[d.contact].name}.`],
+        target: `chat-${d.contact}`,
+        auto: true,
+      });
+      startGuide({ steps, onComplete: () => openWhatsAppTask(intent, d) });
+      return;
+    }
+    openWhatsAppTask(intent, d);
+  }
+
+  function openWhatsAppTask(intent, { contact, message, kind }) {
+    openChat(contact);
     if (intent === 'wa_call') {
-      askConfirm('wa_call', { contact: d.contact, kind: d.kind || 'voice' });
+      if (state.mode === 'learn') {
+        const target = kind === 'video' ? 'chat-call-video' : 'chat-call-voice';
+        highlight(target);
+        speak(L(['Call lagane ke liye dikhaye gaye button par tap kijiye.', 'Tap the highlighted call button to start the call.']));
+      } else askConfirm('wa_call', { contact, kind: kind || 'voice' });
       return;
     }
-    if (intent === 'wa_message' && d.message) {
-      state.draft = d.message;
-      render();
-      askConfirm('wa_message', { contact: d.contact, message: d.message });
+    if (intent === 'wa_message' && message) {
+      prepareMessage(contact, message);
       return;
     }
-    state.slot = { kind: 'message', intent, contact: d.contact };
-    speak(L([`${CHATS[d.contact].name} ki chat khul gayi. Kya text karna hai?`, `${CHATS[d.contact].name}'s chat is open. What should I write?`]));
+    state.slot = { kind: 'message', intent, contact };
+    speak(L([`${CHATS[contact].name} ki chat khul gayi. Kya text karna hai?`, `${CHATS[contact].name}'s chat is open. What should I write?`]));
+  }
+
+  function prepareMessage(contact, message) {
+    state.draft = message;
+    render();
+    if (state.mode === 'learn') {
+      highlight('chat-send');
+      speak(L(['Message dekh lijiye. Bhejne ke liye Send dabaiye.', 'Review the draft, then tap Send to send it.']));
+    } else askConfirm('wa_message', { contact, message });
   }
 
   function selectList(note, action) {
@@ -1113,7 +1158,7 @@
 
   function startGuide(task) {
     state.caption = '';
-    state.task = { type: task.type, query: task.query || '', photo: null, steps: buildSteps(task), step: 0 };
+    state.task = { ...task, query: task.query || '', photo: null, steps: task.steps || buildSteps(task), step: 0 };
     state.toast = '';
     runStep();
   }
@@ -1132,10 +1177,14 @@
     state.screen = s.screen;
     clearHighlight();
     render();
+    if (!s.target && !s.pick) {
+      finish();
+      return;
+    }
     speak(L(s.say));
     if (state.mode === 'do' && s.auto) {
       setTimeout(() => {
-        if (state.token === token) advance();
+        if (state.token === token && state.mode === 'do') advance();
       }, 1200);
       return;
     }
@@ -1161,11 +1210,15 @@
   }
 
   function finish() {
-    const type = state.task.type;
+    const { type, onComplete } = state.task;
     if (type === 'google') state.query = state.task.query;
     state.task = null;
     state.expect = null;
     state.token = null;
+    if (onComplete) {
+      onComplete();
+      return;
+    }
     state.screen = type === 'wa' ? 'wa_status' : 'google_results';
     clearHighlight();
     state.toast = type === 'wa'
